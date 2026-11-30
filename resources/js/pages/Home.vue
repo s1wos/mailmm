@@ -109,8 +109,14 @@ async function loadMore() {
                                     :aria-current="selected?.id === message.id ? 'true' : undefined" @click="openMessage(message.id)">
                                     <span class="sender-initial" aria-hidden="true">{{ message.from?.trim().charAt(0).toLocaleUpperCase('ru') || '@' }}</span>
                                     <span class="sender">{{ message.from || 'Отправитель не указан' }}</span>
-                                    <time :datetime="message.received_at">{{ messageDate(message.received_at) }}</time>
-                                    <span class="subject">{{ message.subject || 'Без темы' }} <Paperclip v-if="message.has_attachments" aria-label="Есть вложения" /></span>
+                                    <span class="letter-time">
+                                        <template v-if="message.has_attachments">
+                                            <Paperclip aria-hidden="true" />
+                                            <span class="visually-hidden">Есть вложения</span>
+                                        </template>
+                                        <time :datetime="message.received_at">{{ messageDate(message.received_at) }}</time>
+                                    </span>
+                                    <span class="subject">{{ message.subject || 'Без темы' }}</span>
                                 </button>
                             </li>
                         </ul>

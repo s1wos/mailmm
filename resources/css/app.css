@@ -105,9 +105,9 @@ ul { list-style: none; padding: 0; }
 .letter-list li:nth-child(3n) .sender-initial { background: #fcebdc; color: #925c37; }
 .sender, .subject { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sender { font-size: 13px; font-weight: 620; }
-.subject { grid-column: 2/-1; color: var(--mm-muted); font-size: 13px; }
-.subject svg { vertical-align: middle; width: 13px; height: 13px; }
-.letter-list time { color: var(--mm-muted); font-size: 11px; }
+.subject { grid-column: 2/-1; min-width: 0; color: var(--mm-muted); font-size: 13px; }
+.letter-time { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--mm-muted); font-size: 11px; }
+.letter-time svg { width: 13px; height: 13px; }
 .reader-placeholder > svg { width: 37px; height: 37px; color: #9f91ed; stroke-width: 1.5; }
 .reader { min-width: 0; padding: 25px; overflow-wrap: anywhere; }
 .text-btn { color: var(--mm-primary); background: none; padding: 0; }

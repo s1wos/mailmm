@@ -204,6 +204,62 @@ test('formatted mail keeps the sender’s layout and opens its links in both rea
     expect(imageRequests).toBe(0)
 })
 
+test('the attachment indicator stays beside the time when a long subject is truncated', async ({ page, stack }) => {
+    await openRealtimeMailbox(page, stack.url)
+    const recipient = await page.locator('.address-value').textContent()
+    const subject = 'Длинная тема письма ' + 'с подробностями '.repeat(12).trimEnd()
+    const body = 'Письмо открыто с клавиатуры.'
+    await deliver(stack.smtp, recipient, {
+        subject, text: body, attachments: [{ filename: 'details.txt', content: 'Подробности' }],
+    })
+    await deliver(stack.smtp, recipient, { subject: '', text: 'Письмо без вложений.' })
+
+    const letter = page.getByRole('button', { name: /Длинная тема письма/ })
+    const plain = page.getByRole('button', { name: /Без темы/ })
+    const title = letter.locator('.subject')
+    const icon = letter.locator('svg')
+    const time = letter.locator('time')
+    await expect(title).toHaveText(subject, { timeout: 15_000 })
+    await expect(plain.locator('.subject')).toHaveText('Без темы', { timeout: 15_000 })
+    await expect(plain.locator('svg')).toHaveCount(0)
+    await expect(plain.getByText('Есть вложения', { exact: true })).toHaveCount(0)
+    await expect(plain).not.toHaveAccessibleName(/Есть вложения/)
+    await expect(icon).toHaveAttribute('aria-hidden', 'true')
+    await expect(letter.locator('.visually-hidden')).toHaveText('Есть вложения')
+    await expect(letter).toHaveAccessibleName(/Есть вложения/)
+    await expect(letter).not.toHaveAccessibleName(/Есть вложения.*Есть вложения/)
+    await expect(time).toHaveText(/\d/)
+    await page.evaluate(() => document.fonts.ready)
+
+    for (const width of [320, 390, 601, 1280]) {
+        await test.step(`Layout at ${width}px`, async () => {
+            await page.setViewportSize({ width, height: 800 })
+            await letter.scrollIntoViewIfNeeded()
+            await expect(title).toHaveCSS('text-overflow', 'ellipsis')
+            await expect(title).toHaveCSS('overflow-x', 'hidden')
+            expect(await title.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+            await expect(icon).toBeVisible()
+            await expect(icon).toBeInViewport({ ratio: 1 })
+            await expect(time).toBeVisible()
+            await expect(time).toBeInViewport({ ratio: 1 })
+
+            const [row, clip, stamp] = await Promise.all([letter.boundingBox(), icon.boundingBox(), time.boundingBox()])
+            for (const box of [clip, stamp]) {
+                expect(box.x).toBeGreaterThanOrEqual(row.x)
+                expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width)
+                expect(box.y).toBeGreaterThanOrEqual(row.y)
+                expect(box.y + box.height).toBeLessThanOrEqual(row.y + row.height)
+            }
+            expect(clip.x + clip.width <= stamp.x || stamp.x + stamp.width <= clip.x).toBe(true)
+            expect(clip.y).toBeLessThan(stamp.y + stamp.height)
+            expect(stamp.y).toBeLessThan(clip.y + clip.height)
+        })
+    }
+
+    await letter.press('Enter')
+    await expect(page.getByText(body, { exact: true })).toBeVisible()
+})
+
 test('the login and about cards keep each icon beside its heading', async ({ page, stack }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     for (const [path, cards, count] of [['/admin/login', '.login-form-block', 1], ['/about', '.info-card', 3]]) {
