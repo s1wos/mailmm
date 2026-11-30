@@ -22,6 +22,45 @@ test('a mutation identifies the account that opened its form and checks the sess
     assert.equal(checks, 1)
 })
 
+test('reading a panel page retries the same navigation once after the action limit expires', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const headers = { 'X-Mailmm-Action': 'navigate' }
+    const path = '/admin?q=order&page=2'
+    const fetch = t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+        assert.equal(url, path)
+        assert.equal(new Headers(options.headers).get('X-Mailmm-Action'), 'navigate')
+        return Response.json({ code: 'action_rate_limited' }, { status: 429, headers: { 'Retry-After': '2' } })
+    })
+    const pending = assert.rejects(panelRequest(path, { headers, retryLimitedRead: true }), { status: 429 })
+    await new Promise(resolve => setImmediate(resolve))
+    t.mock.timers.tick(1999)
+    assert.equal(fetch.mock.callCount(), 1)
+    t.mock.timers.tick(1)
+    await pending
+    assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('leaving a rate-limited panel page cancels its next read', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const controller = new AbortController()
+    const fetch = t.mock.method(globalThis, 'fetch', async () =>
+        Response.json({ code: 'action_rate_limited' }, { status: 429, headers: { 'Retry-After': '1' } }))
+    const pending = assert.rejects(panelRequest('/admin', { signal: controller.signal, retryLimitedRead: true }), { name: 'AbortError' })
+    await new Promise(resolve => setImmediate(resolve))
+    controller.abort()
+    t.mock.timers.tick(1000)
+    await pending
+    assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('a rate limit does not replay a mutation or a background panel read', async t => {
+    const fetch = t.mock.method(globalThis, 'fetch', async () =>
+        Response.json({ code: 'action_rate_limited' }, { status: 429, headers: { 'Retry-After': '0' } }))
+    await assert.rejects(panelRequest('/admin', {}), { status: 429 })
+    await assert.rejects(panelRequest('/admin/logout', { method: 'POST', retryLimitedRead: true }), { status: 429 })
+    assert.equal(fetch.mock.callCount(), 2)
+})
+
 class BrowserFormData extends FormData {
     constructor(form: { entries: string[][] }) {
         super()

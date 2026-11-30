@@ -60,7 +60,12 @@ class Message extends Model
 
     public function scopeRetained(Builder $query): Builder
     {
-        return $query->where('is_pending', false)->where('received_at', '>', now()->subDays(self::RETENTION_DAYS)->format($this->dateFormat));
+        return $query->where('is_pending', false)->unexpired();
+    }
+
+    public function scopeUnexpired(Builder $query): Builder
+    {
+        return $query->where('received_at', '>', now()->subDays(self::RETENTION_DAYS)->format($this->dateFormat));
     }
 
     public static function expiresAt(CarbonInterface $receivedAt): CarbonInterface

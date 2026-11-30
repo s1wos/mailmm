@@ -55,7 +55,13 @@ class WorkMailForwards extends Command
                 }
 
                 $paused = Worker::$pausable && $queues->isPaused($connection, $name);
-                $next = $paused ? null : $database->selectOne(<<<SQL
+                if ($paused) {
+                    // A pause can expire or be cleared in the cache without a PostgreSQL notification.
+                    $pdo->getNotify(PDO::FETCH_NUM, 1000);
+
+                    return null;
+                }
+                $next = $database->selectOne(<<<SQL
                     select least(
                         (select min(available_at) from {$table} where queue = ? and reserved_at is null),
                         (select min(reserved_at) from {$table} where queue = ? and reserved_at is not null) + ?

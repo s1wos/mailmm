@@ -277,6 +277,30 @@ class ForwardingRequestsTest extends TestCase
         $this->assertSame(2, MailForward::where('status', 'cancelled')->count());
     }
 
+    public function test_auto_fails_without_charging_or_queuing_beyond_a_full_24_hour_window(): void
+    {
+        $this->travelTo(now('UTC')->startOfHour()->addMinutes(15));
+        config(['forwarding.auto_enabled' => true, 'forwarding.auto_enabled_at' => now()->subDay()->toISOString(),
+            'forwarding.limits.total' => 1]);
+        $owner = $this->owner();
+        MailboxForwardingRule::create(['email_id' => $owner->mailbox->id, 'destination' => 'external@reader.test',
+            'status' => 'active', 'version' => 1, 'activated_at' => now()->subDay()]);
+        $hours = [];
+        for ($offset = 0; $offset <= 24; $offset++) {
+            $hours[] = ['hour' => now('UTC')->startOfHour()->addHours($offset)->timestamp, 'scope' => 'total', 'used' => 1];
+        }
+        DB::table('forwarding_quota_buckets')->insert($hours);
+        $letter = $this->letter($owner);
+
+        DB::transaction(fn () => ForwardingRequests::automatic($letter));
+
+        $this->assertDatabaseHas('mail_forwards', ['message_id' => $letter->id, 'status' => 'failed',
+            'error_code' => 'quota_exceeded', 'next_attempt_at' => null]);
+        $this->assertDatabaseEmpty('jobs');
+        $this->assertDatabaseCount('forwarding_quota_buckets', count($hours));
+        $this->assertSame(count($hours), DB::table('forwarding_quota_buckets')->where('scope', 'total')->where('used', 1)->count());
+    }
+
     public function test_codes_are_queued_encrypted_and_request_limits_apply_across_mailboxes(): void
     {
         config(['forwarding.auto_enabled' => true, 'forwarding.auto_enabled_at' => now()->toISOString(), 'forwarding.limits.codes_per_destination' => 1]);

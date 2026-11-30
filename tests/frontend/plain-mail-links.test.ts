@@ -7,7 +7,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { loadComponent } from './vueFixture.ts'
 
 for (const reader of ['public', 'panel']) {
-    test(`the ${reader} reader links web URLs in plain mail without changing the surrounding text`, async () => {
+    test(`the ${reader} reader links web URLs without URL.canParse and preserves the surrounding text`, async t => {
         const letter = {
             id: 7, from: 'sender@example.test', recipient: 'owner@example.test',
             subject: 'Ссылки', received_at: '2026-11-25T00:00:00Z', attachments: [],
@@ -21,6 +21,9 @@ for (const reader of ['public', 'panel']) {
         await router.push('/')
         const props = reader === 'public' ? { summary: letter, message: letter, error: '' }
             : { page: { user: { id: 1, is_admin: false }, letter, backUrl: '/' } }
+        const descriptor = Object.getOwnPropertyDescriptor(URL, 'canParse')!
+        Reflect.deleteProperty(URL, 'canParse')
+        t.after(() => Object.defineProperty(URL, 'canParse', descriptor))
         const html = await renderToString(createSSRApp(component, props).use(createPinia()).use(router))
         const body = html.match(/<(p|div)\b[^>]*class="(?:letter-body|message-body)"[^>]*>([\s\S]*?)<\/\1>/)?.[2]
         assert.ok(body)

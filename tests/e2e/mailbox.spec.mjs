@@ -204,6 +204,40 @@ test('formatted mail keeps the sender’s layout and opens its links in both rea
     expect(imageRequests).toBe(0)
 })
 
+test('both readers can switch to the text alternative when the only image is unavailable', async ({ page, stack }) => {
+    await page.addInitScript(() => { delete URL.canParse })
+    await page.route('**/mail-images/**', route => route.fulfill({ status: 404, body: '' }))
+    await openRealtimeMailbox(page, stack.url)
+    const recipient = await page.locator('.address-value').textContent()
+    const subject = 'Билет из рассылки'
+    const url = 'https://tickets.example.test/receipt'
+    await deliver(stack.smtp, recipient, {
+        subject, text: 'Сохраните билет: ' + url,
+        html: '<img src="https://tickets.example.test/banner.png">',
+    })
+    await page.getByRole('button', { name: new RegExp(subject) }).click()
+
+    async function readAlternative() {
+        const frame = page.locator('iframe[title="Содержимое письма"]')
+        const image = frame.contentFrame().locator('img')
+        await expect(image).toHaveAttribute('src', /^\/mail-images\//)
+        await expect.poll(() => image.evaluate(img => img.complete && img.naturalWidth === 0)).toBe(true)
+        await page.getByRole('button', { name: 'Показать текстовую версию' }).press('Enter')
+        await expect(frame).toHaveCount(0)
+        await expect(page.getByText('Сохраните билет:', { exact: false })).toBeVisible()
+        await expect(page.getByRole('link', { name: url })).toHaveAttribute('href', url)
+        await page.getByRole('button', { name: 'Показать HTML-версию' }).click()
+        await expect(frame).toBeVisible()
+        await expect(page.getByRole('link', { name: url })).toHaveCount(0)
+    }
+
+    await readAlternative()
+    await login(page, stack.url, stack.admin)
+    await page.getByRole('link', { name: 'Архив писем', exact: true }).first().click()
+    await page.getByRole('link', { name: new RegExp(subject) }).click()
+    await readAlternative()
+})
+
 test('the attachment indicator stays beside the time when a long subject is truncated', async ({ page, stack }) => {
     await openRealtimeMailbox(page, stack.url)
     const recipient = await page.locator('.address-value').textContent()

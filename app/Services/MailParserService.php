@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\DTO\ParsedMail;
 use Dom\HTMLDocument;
+use League\Uri\Uri;
 use ZBateson\MailMimeParser\Header\AddressHeader;
 use ZBateson\MailMimeParser\MailMimeParser;
 use ZBateson\MailMimeParser\Message\IMessagePart;
@@ -107,8 +108,12 @@ class MailParserService
         return $hasHtml ? $markup : null;
     }
 
-    /** @return array{bool, string} Whether the section includes HTML, and its safe markup. */
-    private function previewPart(IMessagePart $part, ?int &$remainingImageBytes, ?callable $proxy, array $images = [], bool $relatedRoot = false): array
+    /**
+     * @param array{ids: array<string,string>, locations: array<string,string>} $images
+     * @return array{bool, string} Whether the section includes HTML, and its safe markup.
+     */
+    private function previewPart(IMessagePart $part, ?int &$remainingImageBytes, ?callable $proxy,
+        array $images = ['ids' => [], 'locations' => []], string $base = MailHtmlPreview::MIME_BASE, bool $relatedRoot = false): array
     {
         $disposition = $part->getContentDisposition(null);
         if ($disposition === 'attachment') {
@@ -125,8 +130,13 @@ class MailParserService
             return [false, ''];
         }
         $type = $part->getContentType();
+        $location = $part instanceof IMimePart ? $part->getHeaderValue('Content-Location') : null;
+        if ($location !== null && ($resolved = Uri::parse($location, $base)) !== null) {
+            $base = (string) $resolved;
+        }
         if ($type === 'text/html') {
-            $markup = MailHtmlPreview::render($this->text($part->getContent()) ?? '', $images, $remainingImageBytes, $proxy);
+            $markup = MailHtmlPreview::render($this->text($part->getContent()) ?? '', $images['ids'], $remainingImageBytes,
+                $proxy, $images['locations'], $base);
 
             return [$markup !== null, $markup ?? ''];
         }
@@ -141,14 +151,15 @@ class MailParserService
         if ($type === 'multipart/related') {
             $root = $this->relatedRoot($part);
 
-            return $root ? $this->previewPart($root, $remainingImageBytes, $proxy, $this->relatedImages($part, $root), relatedRoot: true) : [false, ''];
+            return $root ? $this->previewPart($root, $remainingImageBytes, $proxy,
+                $this->relatedImages($part, $root, $images, $base), $base, relatedRoot: true) : [false, ''];
         }
 
         $children = $part->getChildParts();
         if ($type === 'multipart/alternative') {
             $plain = '';
             foreach (array_reverse($children) as $child) {
-                [$hasHtml, $markup] = $this->previewPart($child, $remainingImageBytes, $proxy, $images);
+                [$hasHtml, $markup] = $this->previewPart($child, $remainingImageBytes, $proxy, $images, $base);
                 if ($hasHtml) {
                     return [true, $markup];
                 }
@@ -163,7 +174,7 @@ class MailParserService
         $hasHtml = false;
         $sections = [];
         foreach ($children as $child) {
-            [$childHasHtml, $markup] = $this->previewPart($child, $remainingImageBytes, $proxy, $images);
+            [$childHasHtml, $markup] = $this->previewPart($child, $remainingImageBytes, $proxy, $images, $base);
             $hasHtml = $hasHtml || $childHasHtml;
             if ($markup !== '') {
                 $sections[] = $markup;
@@ -173,14 +184,22 @@ class MailParserService
         return [$hasHtml, implode("\n", $sections)];
     }
 
-    private function relatedImages(IMimePart $part, IMessagePart $root): array
+    private function relatedImages(IMimePart $part, IMessagePart $root, array $images, string $base): array
     {
-        $images = [];
         foreach ($part->getChildParts() as $child) {
+            if ($child === $root || ! $child instanceof IMimePart || $child->getContentDisposition() === 'attachment') {
+                continue;
+            }
             $id = trim($child->getContentId() ?? '', '<>');
-            if ($child !== $root && $id !== '' && $child->getContentDisposition() !== 'attachment'
-                && ($image = $this->bitmapDataUrl($child)) !== null) {
-                $images[$id] = $image;
+            $location = $child->getHeaderValue('Content-Location');
+            if (($id === '' && $location === null) || ($image = $this->bitmapDataUrl($child)) === null) {
+                continue;
+            }
+            if ($id !== '') {
+                $images['ids'][$id] = $image;
+            }
+            if ($location !== null && ($uri = Uri::parse($location, $base)) !== null) {
+                $images['locations'][(string) $uri->withFragment(null)] = $image;
             }
         }
 

@@ -54,23 +54,40 @@ class MailImageTest extends TestCase
 
     public function test_guest_proxy_access_checks_the_mailbox_message_token_and_retention_before_fetching(): void
     {
-        $guest = Email::create(['email' => 'visitor@mail.test', 'expires_at' => now()->addDay()]);
+        $this->freezeTime();
+        $guest = Email::create(['email' => 'visitor@mail.test', 'expires_at' => now()->addMinutes(2)]);
         $other = Email::create(['email' => 'other@mail.test', 'expires_at' => now()->addDay()]);
-        $fields = ['recipient' => $guest->email, 'from' => 'shop@example.test', 'received_at' => now()];
-        $message = $guest->messages()->create($fields);
-        $second = $guest->messages()->create($fields);
+        $fields = ['recipient' => $guest->email, 'from' => 'shop@example.test'];
+        $message = $guest->messages()->create($fields + ['received_at' => now()->subDays(Message::RETENTION_DAYS)->addMinute()]);
+        $second = $guest->messages()->create($fields + ['received_at' => now()]);
         $url = 'https://example.test/image.png';
         $path = MailImageUrl::forMessage($message->id)($url);
         $unrelated = strtr(Crypt::encryptString($message->id."\n".$url), '+/', '-_');
         self::assertNull(MailImageUrl::destination($message->id, $unrelated));
         $fetcher = $this->mock(RemoteMailImage::class);
-        $fetcher->shouldReceive('fetch')->once()->with($url)->andReturn(null);
+        $bytes = base64_decode('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==');
+        $fetcher->shouldReceive('fetch')->once()->with($url)->andReturn(['mime' => 'image/gif', 'bytes' => $bytes]);
         $this->withSession(['email_id' => $other->id])->get($path)->assertNotFound();
         $this->withSession(['email_id' => $guest->id])->get(str_replace("/$message->id/", "/$second->id/", $path))->assertNotFound();
         $this->get($path.'x')->assertNotFound();
+        $this->get($path)->assertOk()->assertContent($bytes);
+        $this->get($path)->assertOk()->assertContent($bytes);
+        $this->travel(1)->minute();
         $this->get($path)->assertNotFound();
-        $this->get($path)->assertNotFound();
-        $message->update(['received_at' => now()->subDays(Message::RETENTION_DAYS)]);
+        $secondPath = MailImageUrl::forMessage($second->id)($url);
+        $this->get($secondPath)->assertOk()->assertContent($bytes);
+        $this->travel(1)->minute();
+        $this->get($secondPath)->assertNotFound();
+    }
+
+    public function test_unavailable_remote_image_is_negatively_cached(): void
+    {
+        $guest = Email::create(['email' => 'visitor@mail.test', 'expires_at' => now()->addDay()]);
+        $message = $guest->messages()->create(['recipient' => $guest->email, 'from' => 'shop@example.test', 'received_at' => now()]);
+        $url = 'https://example.test/unavailable.png';
+        $path = MailImageUrl::forMessage($message->id)($url);
+        $this->mock(RemoteMailImage::class)->shouldReceive('fetch')->once()->with($url)->andReturn(null);
+        $this->withSession(['email_id' => $guest->id])->get($path)->assertNotFound();
         $this->get($path)->assertNotFound();
     }
 }

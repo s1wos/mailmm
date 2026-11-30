@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Email;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +20,24 @@ class MailSchemaUpgradeTest extends TestCase
             glob(database_path('migrations/0001_*.php')),
             glob(database_path('migrations/2025_*.php')),
         )];
+    }
+
+    public function test_a_mailbox_created_before_publication_tracking_receives_new_messages_in_deltas(): void
+    {
+        $this->artisan('migrate', ['--realpath' => true, '--path' => glob(database_path('migrations/2026_11_2[0-4]_*.php'))])
+            ->assertSuccessful();
+        $box = Email::create(['email' => 'reader@example.test', 'expires_at' => now()->addDay()]);
+        $fields = ['recipient' => $box->email, 'from' => 'sender@example.test'];
+        $older = $box->messages()->create($fields + ['received_at' => now()->subHour()]);
+
+        $this->artisan('migrate')->assertSuccessful();
+        $snapshot = $this->withSession(['email_id' => $box->id])->getJson('/api/email')->assertOk()
+            ->assertHeader('X-Inbox-Snapshot')->headers->get('X-Inbox-Snapshot');
+        $this->getJson('/api/messages')->assertOk()->assertJsonPath('data.0.id', $older->id);
+        $new = $box->messages()->create($fields + ['received_at' => now()]);
+        $second = $this->getJson('/api/messages', ['X-Inbox-Since' => $snapshot])->assertOk()
+            ->assertJsonPath('meta.delta', true)->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $new->id);
+        $this->assertNotSame($snapshot, $second->headers->get('X-Inbox-Snapshot'));
     }
 
     public function test_recently_ingested_legacy_mail_survives_upgrade_and_pruning(): void

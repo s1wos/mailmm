@@ -185,6 +185,7 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
         const data = await panelRequest<PanelPageData | { redirect: string }>(path.value, {
             signal: request.signal,
             headers: interactive ? { 'X-Mailmm-Action': 'navigate' } : {},
+            retryLimitedRead: mode !== 'reload',
         })
         if (request.signal.aborted) return
         if ('redirect' in data) {

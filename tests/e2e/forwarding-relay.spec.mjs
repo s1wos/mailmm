@@ -195,6 +195,32 @@ test('the deployed relay signs copies and wakes up for immediate and delayed for
             await expect.poll(() => sql("select status from mail_forwards where id = '" + id + "'")).toBe('accepted')
         })
 
+        for (const release of ['queue:resume', 'cache:clear']) {
+            await test.step(`one paused forward is delivered after ${release} without another job`, async () => {
+                const queueName = 'forwarding:forwarding'
+                const before = captures().length
+                compose(['exec', '-T', 'app', 'php', 'artisan', 'queue:pause', queueName])
+                const workerPid = sql("select pid from pg_stat_activity where usename = 'mailmm' and state = 'idle'")
+                expect(workerPid).toMatch(/^\d+$/)
+                const started = sql('select clock_timestamp()')
+                const id = queue('transaction', { input: 'commit\n' })
+                expect(id).toMatch(/^[a-f0-9-]{36}$/)
+                // The enqueue wakes this listener. Wait for its own database round-trip
+                // so the pause cannot be cleared before it observes the job.
+                await expect.poll(() => sql(`select exists (select 1 from pg_stat_activity
+                    where pid = ${workerPid} and state = 'idle' and query_start >= '${started}'::timestamptz)`)).toBe('t')
+                expect(sql(`select status from mail_forwards where id = '${id}'`)).toBe('queued')
+                expect(captures()).toHaveLength(before)
+
+                const command = release === 'queue:resume' ? [release, queueName] : [release]
+                compose(['exec', '-T', 'app', 'php', 'artisan', ...command])
+                await expect.poll(() => sql(`select status from mail_forwards where id = '${id}'`),
+                    { timeout: 15_000 }).toBe('accepted')
+                await expect.poll(() => captures().length).toBe(before + 1)
+                expect(sql(`select attempts from mail_forwards where id = '${id}'`)).toBe('1')
+            })
+        }
+
         await test.step('restart signals before LISTEN and buffered on the listener both stop the worker', async () => {
             compose(['stop', 'forward-worker'])
             for (const scenario of ['restart-before-listen', 'restart-buffered']) {

@@ -35,7 +35,8 @@ function returnToList(event: MouseEvent) {
                 <dd><time :datetime="page.letter.received_at">{{ formatTimestamp(page.letter.received_at) }} UTC</time></dd>
             </div>
         </dl>
-        <HtmlMailBody v-if="page.letter.html_preview" :key="page.letter.id" :html="page.letter.html_preview" />
+        <HtmlMailBody v-if="page.letter.html_preview" :key="page.letter.id"
+            :html="page.letter.html_preview" :plain-text="page.letter.body_text" />
         <div v-else class="message-body"><PlainMailBody :text="page.letter.body_text || 'Текст письма отсутствует.'" /></div>
         <template v-if="page.letter.attachments.length">
             <h2>Вложения <span class="count">{{ page.letter.attachments.length }}</span></h2>

@@ -498,8 +498,9 @@ class PanelTest extends TestCase
         $time = now()->startOfSecond();
         $email = ['recipient' => $recipient, 'from' => 'writer@example.test'];
         $pending = Message::create($email + ['received_at' => $time->copy()->subMillisecond(), 'is_pending' => true]);
+        $ids = [];
         for ($index = 49; $index >= 0; $index--) {
-            Message::create($email + ['received_at' => $time->copy()->subSeconds($index)]);
+            $ids[] = Message::create($email + ['received_at' => $time->copy()->subSeconds($index)])->id;
         }
         $first = $this->actingAs(User::factory()->create(['is_admin' => true]))
             ->getJson(route('panel.archive', compact('recipient'), false))->assertJsonCount(25, 'messages.data');
@@ -507,13 +508,56 @@ class PanelTest extends TestCase
         $pending->update(['is_pending' => false]);
         Message::create($email + ['received_at' => $time->copy()->addSecond()]);
 
-        $second = $this->getJson($first->json('messages.next_page_url'))->assertJsonPath('messages.current_page', 2);
+        $second = $this->getJson($first->json('messages.next_page_url'))->assertJsonPath('messages.current_page', 2)
+            ->assertJsonPath('messages.total', 51)->assertJsonPath('messages.last_page', 3)
+            ->assertJsonPath('messages.data.0.id', $original[24]);
+        $third = $this->getJson($second->json('messages.next_page_url'))->assertJsonCount(1, 'messages.data')
+            ->assertJsonPath('messages.data.0.id', $ids[0])->assertJsonPath('messages.current_page', 3)
+            ->assertJsonPath('messages.next_page_url', null);
+        $this->getJson($third->json('messages.prev_page_url'))
+            ->assertJsonPath('messages.data', $second->json('messages.data'));
         $returned = $this->getJson($second->json('messages.prev_page_url'))
             ->assertJsonPath('messages.data.0.id', $original[0])->assertJsonPath('messages.data.1.id', $pending->id)
             ->assertJsonPath('messages.total', 51)->assertJsonPath('messages.current_page', 1)
             ->assertJsonPath('messages.prev_page_url', null)->assertJsonPath('recipient', $recipient);
         $this->assertSame([$original[0], $pending->id, ...array_slice($original, 1, 23)], array_column($returned->json('messages.data'), 'id'));
         $this->getJson($returned->json('messages.next_page_url'))->assertJsonPath('messages.data.0.id', $original[24]);
+    }
+
+    public function test_archive_recounts_when_a_lower_id_delivery_was_uncommitted_on_the_first_page(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('PostgreSQL can commit message IDs out of allocation order.');
+        }
+        $recipient = 'delayed@example.test';
+        $fields = ['recipient' => $recipient, 'from' => 'sender@example.test'];
+        $now = now()->startOfSecond();
+        $writer = DB::build(['name' => 'archive-test-writer'] + DB::connection()->getConfig());
+        $published = DB::build(['name' => 'archive-test-published'] + DB::connection()->getConfig());
+        try {
+            $writer->beginTransaction();
+            $id = $writer->table('messages')->insertGetId($fields + ['received_at' => $now, 'is_pending' => true]);
+            $rows = [];
+            for ($n = 0; $n < 50; $n++) {
+                $rows[] = $fields + ['received_at' => $now->copy()->subSeconds($n + 1)];
+            }
+            $published->table('messages')->insert($rows);
+            $first = $this->actingAs(User::factory()->create(['is_admin' => true]))
+                ->getJson(route('panel.archive', compact('recipient'), false))->assertJsonPath('messages.total', 50);
+            $writer->commit();
+            $writer->table('messages')->where('id', $id)->update(['is_pending' => false]);
+            $second = $this->getJson($first->json('messages.next_page_url'))->assertJsonCount(25, 'messages.data')
+                ->assertJsonPath('messages.total', 51)->assertJsonPath('messages.last_page', 3);
+            $this->getJson($second->json('messages.prev_page_url'))->assertJsonPath('messages.data.0.id', $id)
+                ->assertJsonPath('messages.total', 51);
+        } finally {
+            if ($writer->transactionLevel() > 0) {
+                $writer->rollBack();
+            }
+            $published->table('messages')->where('recipient', $recipient)->delete();
+            DB::purge($writer->getName());
+            DB::purge($published->getName());
+        }
     }
 
     public function test_bootstrap_command_creates_an_admin_and_cannot_promote_an_existing_account(): void

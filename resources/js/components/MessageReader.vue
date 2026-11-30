@@ -33,7 +33,8 @@ function fileSize(size: number) {
         <MailboxWarning :message="error" />
         <button v-if="error" type="button" class="text-btn" @click="$emit('retry')">Повторить загрузку письма</button>
         <p v-else-if="!message" role="status" class="letter-body">Загружаем письмо…</p>
-        <HtmlMailBody v-else-if="message.html_preview" :key="message.id" :html="message.html_preview" />
+        <HtmlMailBody v-else-if="message.html_preview" :key="message.id"
+            :html="message.html_preview" :plain-text="message.body_text" />
         <p v-else class="letter-body"><PlainMailBody :text="message.body_text?.trim() || 'В письме нет текста.'" /></p>
         <div v-if="message?.attachments.length" class="attachments">
             <h4><Paperclip /> Вложения · {{ message.attachments.length }}</h4>

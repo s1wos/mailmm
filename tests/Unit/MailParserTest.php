@@ -139,6 +139,70 @@ MAIL;
         self::assertStringNotContainsString('Digest contents', $preview);
     }
 
+    public function test_related_content_locations_use_the_packaged_image_before_the_proxy(): void
+    {
+        $image = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+        $raw = <<<'MAIL'
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary=mail
+
+--mail
+Content-Type: text/html
+
+<img src="images/logo.gif"><img src="https://cdn.example.test/banner.gif"><img src="//cdn.example.test/banner.gif"><img alt="Missing" src="missing.gif">
+--mail
+Content-Type: image/gif
+Content-Location: images/logo.gif
+Content-Transfer-Encoding: base64
+
+GIF_BYTES
+--mail
+Content-Type: image/gif
+Content-Location: https://cdn.example.test/banner.gif
+Content-Transfer-Encoding: base64
+
+GIF_BYTES
+--mail--
+MAIL;
+        $preview = (new MailParserService)->htmlPreview(str_replace('GIF_BYTES', $image, $raw),
+            fn ($url) => self::fail("Unexpected external lookup for $url"));
+        self::assertSame(3, substr_count($preview ?? '', 'src="data:image/gif;base64,'.$image.'"'));
+        self::assertStringContainsString('<img alt="Missing">', $preview);
+    }
+
+    public function test_nested_related_body_resolves_outer_cid_and_relative_html_base(): void
+    {
+        $image = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+        $raw = <<<'MAIL'
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary=outer
+Content-Location: https://example.test/mail/package
+
+--outer
+Content-Type: multipart/related; boundary=inner
+
+--inner
+Content-Type: text/html
+Content-Location: pages/index.html
+
+<base href="../media/"><img src="./logo.gif"><img src="cid:outer"><img alt="Missing" src="missing.gif">
+--inner--
+--outer
+Content-Type: image/gif
+Content-ID: <outer>
+Content-Location: media/logo.gif
+Content-Transfer-Encoding: base64
+
+GIF_BYTES
+--outer--
+MAIL;
+        $preview = (new MailParserService)->htmlPreview(str_replace('GIF_BYTES', $image, $raw),
+            fn ($url) => self::fail("Unexpected external lookup for $url"));
+        self::assertSame(2, substr_count($preview ?? '', 'src="data:image/gif;base64,'.$image.'"'));
+        self::assertStringContainsString('<img alt="Missing">', $preview);
+        self::assertStringNotContainsString('<base', $preview);
+    }
+
     public function test_plain_only_message_has_no_html_preview(): void
     {
         self::assertNull((new MailParserService)->htmlPreview("Content-Type: text/plain\r\n\r\n<a>text</a>"));

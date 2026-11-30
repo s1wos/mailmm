@@ -6,6 +6,7 @@ use App\Models\Message;
 use App\Models\User;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 use JsonException;
@@ -22,43 +23,41 @@ final class PanelArchivePage
         $scope = sprintf("panel-archive/1/%d/%d/%s\n", $user->id, $user->is_admin, hash('sha256', $filter));
         $position = self::decode($scope, $cursor);
         $page = $position['page'] ?? ($cursor === null ? max(1, $legacyPage) : 1);
-        $query = PanelMessages::for($user);
+        $query = PanelMessages::archiveCandidates($user);
         if ($filter !== '') {
             $query->where('recipient', $filter);
         }
-        ['total' => $total, 'expiry' => $expiry, 'maxId' => $maxId] = $position ?? self::summary($query);
+        $summary = $position ?? self::summary($query);
+        ['total' => $total, 'expiry' => $expiry, 'maxId' => $maxId] = $summary;
         $query->where('id', '<=', $maxId);
-        $window = clone $query;
         $backward = $position['backward'] ?? false;
-        // The first page starts at the newest row even if the old cursor now spans more than 25 rows.
-        $reverseRows = $backward && $page > 1;
-        $direction = $reverseRows ? 'asc' : 'desc';
         $offset = ($page - 1) * self::PER_PAGE;
-        if ($position !== null) {
-            $window->whereRowValues(['received_at', 'id'], $backward ? '>' : '<', $position['boundary']);
-        } elseif ($offset > 0 && $offset < $total) {
-            // Preserve bookmarks created before cursor pagination.
-            $window->offset($offset);
-        }
-        $rows = $position === null && $offset >= $total ? collect() : $window->orderBy('received_at', $direction)->orderBy('id', $direction)
-            ->limit(self::PER_PAGE + 1)->get(['id', 'recipient', 'from', 'subject', 'received_at']);
+        $rows = self::rows($query, $position, $offset, $total);
         $expected = min(self::PER_PAGE + 1, $backward ? $page * self::PER_PAGE : max(0, $total - $offset));
-        // An older pending delivery can become visible inside an existing ID boundary.
-        if ($position !== null && (($expiry !== null && now()->gte($expiry)) || $rows->count() !== $expected)) {
-            ['total' => $total, 'expiry' => $expiry] = self::summary($query);
+        // Publication can change a different page while leaving this window exactly 25 rows long.
+        $mayPublish = $summary['mayPublish'] ?? true;
+        $expired = $expiry !== null && now()->gte($expiry);
+        if ($position !== null && ($mayPublish || $expired || $rows->count() !== $expected)) {
+            $fresh = self::summary($query, $maxId);
+            if ($expired || $total !== $fresh['total']) {
+                // The old boundary may now belong to another page. Re-anchor this page and its links.
+                $rows = self::rows($query, null, $offset, $fresh['total']);
+                $backward = false;
+            }
+            ['total' => $total, 'expiry' => $expiry, 'mayPublish' => $mayPublish] = $fresh;
         }
         $hasExtra = $rows->count() > self::PER_PAGE;
         $hasNext = $backward ? $page * self::PER_PAGE < $total : $hasExtra;
         $last = max(1, (int) ceil($total / self::PER_PAGE), $rows->isEmpty() ? 1 : $page + (int) $hasNext);
         $rows = $rows->take(self::PER_PAGE);
-        if ($reverseRows) {
+        if ($backward && $page > 1) {
             $rows = $rows->reverse()->values();
         }
 
-        $link = function (Message $row, int $target, bool $backward) use ($route, $listQuery, $scope, $maxId, $total, $expiry): string {
+        $link = function (Message $row, int $target, bool $backward) use ($route, $listQuery, $scope, $maxId, $total, $expiry, $mayPublish): string {
             // Read the stored timestamp to keep microseconds when comparing the cursor on either database.
             $boundary = [$row->getRawOriginal('received_at'), $row->id];
-            $payload = ['page' => $target] + compact('maxId', 'total', 'expiry', 'boundary', 'backward');
+            $payload = ['page' => $target] + compact('maxId', 'total', 'expiry', 'boundary', 'backward', 'mayPublish');
             $token = rtrim(strtr(Crypt::encryptString($scope.json_encode($payload, JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
 
             return route($route, $listQuery + ($target > 1 ? ['page' => $target] : []) + ['cursor' => $token], false);
@@ -87,14 +86,43 @@ final class PanelArchivePage
         ];
     }
 
-    private static function summary(Builder $query): array
+    private static function rows(Builder $query, ?array $position, int $offset, int $total): Collection
     {
-        $summary = (clone $query)->selectRaw('count(*) as total, min(received_at) as received_at, max(id) as max_id')->first();
+        if ($position === null && $offset >= $total) {
+            return collect();
+        }
+        $window = (clone $query)->where('is_pending', false);
+        $backward = $position['backward'] ?? false;
+        if ($position !== null) {
+            $window->whereRowValues(['received_at', 'id'], $backward ? '>' : '<', $position['boundary']);
+        } elseif ($offset > 0) {
+            $window->offset($offset);
+        }
+        // The first page always starts at the newest row.
+        $direction = $backward && $offset > 0 ? 'asc' : 'desc';
+
+        return $window->orderBy('received_at', $direction)->orderBy('id', $direction)
+            ->limit(self::PER_PAGE + 1)->get(['id', 'recipient', 'from', 'subject', 'received_at']);
+    }
+
+    private static function summary(Builder $query, ?int $maxId = null): array
+    {
+        $aggregate = (clone $query)->selectRaw('count(*) FILTER (WHERE NOT is_pending) as total,
+            min(received_at) FILTER (WHERE NOT is_pending) as received_at,
+            max(id) FILTER (WHERE NOT is_pending) as max_id,
+            min(id) FILTER (WHERE is_pending) as first_pending');
+        if ($query->getConnection()->getDriverName() === 'pgsql') {
+            // A concurrent insert may already own a lower ID while its row is still invisible.
+            $aggregate->selectRaw('exists (select 1 from pg_snapshot_xip(pg_current_snapshot())) as concurrent_writes');
+        }
+        $summary = $aggregate->first();
 
         return [
             'total' => (int) $summary->total,
             'expiry' => $summary->received_at ? Message::expiresAt($summary->received_at)->toISOString() : null,
             'maxId' => (int) $summary->max_id,
+            'mayPublish' => ($summary->first_pending !== null && $summary->first_pending <= ($maxId ?? $summary->max_id))
+                || ($summary->concurrent_writes ?? false),
         ];
     }
 

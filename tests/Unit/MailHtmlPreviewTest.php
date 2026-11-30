@@ -240,6 +240,23 @@ class MailHtmlPreviewTest extends TestCase
         self::assertSame(0, $budget);
     }
 
+    public function test_located_images_use_the_same_raster_validation_and_output_budget_as_content_ids(): void
+    {
+        $locations = [
+            'https://example.test/broken' => 'data:image/gif;base64,'.base64_encode('invalid image'),
+            'https://example.test/logo' => self::GIF,
+        ];
+        $html = '<img alt="Broken" src="https://example.test/broken"><img src="https://example.test/logo">'
+            .'<img alt="Second" src="cid:logo">';
+        $budget = strlen(self::GIF);
+        $preview = MailHtmlPreview::render($html, ['logo' => self::GIF], $budget,
+            fn ($url) => self::fail("Unexpected external lookup for $url"), $locations);
+        self::assertStringContainsString('<img alt="Broken">', $preview);
+        self::assertSame(1, substr_count($preview, self::GIF));
+        self::assertStringContainsString('<img alt="Second">', $preview);
+        self::assertSame(0, $budget);
+    }
+
     private function document(string $html, array $images = [], ?callable $proxy = null): HTMLDocument
     {
         return HTMLDocument::createFromString('<!doctype html>'.MailHtmlPreview::render($html, $images, $budget, $proxy), overrideEncoding: 'UTF-8');

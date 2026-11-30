@@ -6,9 +6,12 @@ use Dom\Element;
 use Dom\HTMLDocument;
 use Dom\Text;
 use League\Uri\Http;
+use League\Uri\Uri;
 
 final class MailHtmlPreview
 {
+    public const MIME_BASE = 'thismessage:/';
+
     private const ELEMENTS = [
         'a', 'abbr', 'address', 'article', 'aside', 'b', 'bdi', 'bdo', 'big', 'blockquote', 'br',
         'caption', 'center', 'cite', 'code', 'col', 'colgroup', 'dd', 'del', 'div', 'dl', 'dt',
@@ -38,8 +41,10 @@ final class MailHtmlPreview
      *
      * @param  array<string, string>  $inlineImages  Data URLs keyed by MIME Content-ID.
      * @param  (callable(string): ?string)|null  $proxy  Resolves an absolute web URL to a local image URL.
+     * @param  array<string, string>  $locatedImages  Data URLs keyed by resolved MIME Content-Location.
      */
-    public static function render(string $html, array $inlineImages = [], ?int &$remaining = null, ?callable $proxy = null): ?string
+    public static function render(string $html, array $inlineImages = [], ?int &$remaining = null, ?callable $proxy = null,
+        array $locatedImages = [], string $base = self::MIME_BASE): ?string
     {
         if (trim($html) === '') {
             return null;
@@ -50,8 +55,29 @@ final class MailHtmlPreview
         $fragment = $output->createElement('div');
         $remaining ??= self::IMAGE_BUDGET;
         $validatedImages = [];
-        $imageUrl = static function (string $src) use ($inlineImages, &$validatedImages, &$remaining, $proxy): ?string {
-            return self::imageUrl($src, $inlineImages, $validatedImages, $remaining, $proxy);
+        if ($locatedImages !== []) {
+            $href = $source->querySelector('base[href]')?->getAttribute('href');
+            if ($href !== null && ($resolved = Uri::parse($href, $base)) !== null) {
+                $base = (string) $resolved;
+            }
+        }
+        $imageUrl = static function (string $src) use ($inlineImages, $locatedImages, $base, &$validatedImages, &$remaining, $proxy): ?string {
+            $src = trim($src);
+            $inline = null;
+            if (strncasecmp($src, 'cid:', 4) === 0) {
+                $inline = $inlineImages[rawurldecode(substr($src, 4))] ?? null;
+            } elseif ($locatedImages !== [] && $src !== '' && strncasecmp($src, 'data:', 5) !== 0) {
+                // Use the document base solely to identify bytes packaged with this message.
+                $location = Uri::parse($src, $base)?->withFragment(null);
+                $inline = $locatedImages[(string) $location] ?? null;
+                if ($inline === null && str_starts_with($src, '//')) {
+                    // A network-path reference would otherwise use the HTTPS proxy.
+                    $https = Uri::parse('https:'.$src)?->withFragment(null);
+                    $inline = $locatedImages[(string) $https] ?? null;
+                }
+            }
+
+            return self::imageUrl($src, $inline, $validatedImages, $remaining, $proxy);
         };
         $hasContent = false;
         $stylesheetImage = false;
@@ -221,27 +247,22 @@ final class MailHtmlPreview
         return filter_var(rawurldecode($parts[1]), FILTER_VALIDATE_EMAIL, FILTER_FLAG_EMAIL_UNICODE) !== false;
     }
 
-    private static function imageUrl(string $src, array $inlineImages, array &$validatedImages, int &$remaining, ?callable $proxy): ?string
+    private static function imageUrl(string $src, ?string $inline, array &$validatedImages, int &$remaining, ?callable $proxy): ?string
     {
-        $src = trim($src);
-        if (str_starts_with($src, '//')) {
-            $src = 'https:'.$src;
-        }
         if ($remaining <= 0) {
             return null;
         }
-        if (preg_match('~\Ahttps?://~i', $src)) {
-            $url = $proxy !== null && self::isWebUrl($src) ? $proxy($src) : null;
-        } elseif (strncasecmp($src, 'cid:', 4) === 0) {
-            $id = rawurldecode(substr($src, 4));
-            $src = $inlineImages[$id] ?? '';
-            if ($src === '' || strlen($src) > $remaining) {
+        if ($inline !== null) {
+            if (strlen($inline) > $remaining) {
                 return null;
             }
-            if (! array_key_exists($id, $validatedImages)) {
-                $validatedImages[$id] = self::bitmapDataUrl($src);
+            if (! array_key_exists($src, $validatedImages)) {
+                $validatedImages[$src] = self::bitmapDataUrl($inline);
             }
-            $url = $validatedImages[$id];
+            $url = $validatedImages[$src];
+        } elseif (preg_match('~\A(?:https?:)?//~i', $src)) {
+            $url = str_starts_with($src, '//') ? 'https:'.$src : $src;
+            $url = $proxy !== null && self::isWebUrl($url) ? $proxy($url) : null;
         } else {
             $url = strlen($src) <= $remaining ? self::bitmapDataUrl($src) : null;
         }

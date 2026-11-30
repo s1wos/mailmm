@@ -32,7 +32,10 @@ const messages: Record<number, string> = {
     429: 'Слишком много запросов. Повторите позже.',
 }
 
-export async function panelRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function panelRequest<T>(
+    path: string,
+    { retryLimitedRead, ...options }: RequestInit & { retryLimitedRead?: boolean } = {},
+): Promise<T> {
     const headers = new Headers(options.headers)
     headers.set('Accept', 'application/json')
     const method = options.method?.toUpperCase() ?? 'GET'
@@ -44,6 +47,15 @@ export async function panelRequest<T>(path: string, options: RequestInit = {}): 
     if (response.ok) return await response.json() as T
 
     const data = await response.json().catch(() => null)
+    if (retryLimitedRead && method === 'GET' && response.status === 429 && data?.code === 'action_rate_limited') {
+        const retryAfter = response.headers.get('Retry-After')
+        const delay = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : NaN
+        if (delay <= 2_147_483_647) {
+            await new Promise(resolve => setTimeout(resolve, delay))
+            options.signal?.throwIfAborted()
+            return panelRequest<T>(path, options)
+        }
+    }
     if ((method !== 'GET' || headers.has('X-Panel-User')) && !options.signal?.aborted) {
         if (response.status === 401 || response.status === 419) {
             globalThis.window?.dispatchEvent(new Event('panel-session-expired'))

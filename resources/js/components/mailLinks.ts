@@ -23,7 +23,12 @@ export function splitMailLinks(text: string): { text: string, href?: string }[] 
     let cursor = 0
     for (const match of text.matchAll(candidates)) {
         const url = trimSentencePunctuation(match[0])
-        if (/[\\\u0000-\u001f\u007f]/u.test(url) || !URL.canParse(url)) continue
+        if (/[\\\u0000-\u001f\u007f]/u.test(url)) continue
+        try {
+            new URL(url)
+        } catch {
+            continue
+        }
         if (match.index > cursor) result.push({ text: text.slice(cursor, match.index) })
         result.push({ text: url, href: url })
         cursor = match.index + url.length
