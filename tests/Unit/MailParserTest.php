@@ -208,6 +208,26 @@ MAIL;
         self::assertNull((new MailParserService)->htmlPreview("Content-Type: text/plain\r\n\r\n<a>text</a>"));
     }
 
+    public function test_html_preview_exposes_only_real_plain_alternatives(): void
+    {
+        $html = '<p>Code: 004219</p><p hidden>Code: 999999</p>';
+        $parser = new MailParserService;
+        $alternatives = [];
+        $preview = $parser->htmlPreview("Content-Type: text/html\r\n\r\n".$html, plainAlternatives: $alternatives);
+        self::assertMatchesRegularExpression('~<p hidden(?:="")?>Code: 999999</p>~', $preview ?? '');
+        self::assertSame([], $alternatives);
+
+        $raw = "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=alt\r\n\r\n"
+            ."--alt\r\nContent-Type: text/plain\r\n\r\nCode: 012345\r\n"
+            ."--alt\r\nContent-Type: multipart/related; boundary=related; start=\"<root>\"\r\n\r\n"
+            ."--related\r\nContent-Type: text/plain\r\n\r\nCode: 444444\r\n"
+            ."--related\r\nContent-Type: text/plain; name=main.txt\r\nContent-ID: <root>\r\n\r\nCode: 555555\r\n--related--\r\n"
+            ."--alt\r\nContent-Type: text/plain; name=file.txt\r\n\r\nCode: 111111\r\n"
+            ."--alt\r\nContent-Type: text/html\r\n\r\n".$html."\r\n--alt--\r\n";
+        self::assertNotNull($parser->htmlPreview($raw, plainAlternatives: $alternatives));
+        self::assertSame(['Code: 012345', 'Code: 555555'], $alternatives);
+    }
+
     public function test_nested_remote_image_newsletter_uses_the_message_proxy(): void
     {
         $raw = "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=a\r\n\r\n"

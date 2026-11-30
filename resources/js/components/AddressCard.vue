@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { AtSign, Check, Clock3, Copy, Forward, Infinity as InfinityIcon, Repeat2, X } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 import { useEmailStore } from '../stores/emailStore'
 import { useActionGuard } from '../useActionGuard'
+import { useCopyText } from '../useCopyText'
 import type { AddressFormat } from '../model/types'
 import AddressPlane from './AddressPlane.vue'
 import MailboxWarning from './MailboxWarning.vue'
@@ -27,16 +28,12 @@ const formats = computed(() => [...new Set(store.domainOptions
     .flatMap(option => option.formats))])
 const canConfirm = computed(() => !!store.mailbox?.expires_at && !store.optionsLoading && !store.rotating
     && formats.value.includes(format.value))
-const addressText = ref<HTMLElement | null>(null)
-const copyState = ref<'idle' | 'copied' | 'manual'>('idle')
+const { textElement: addressText, state: copyState, blocked: copyBlocked, copy: copyAddress } =
+    useCopyText(() => store.mailbox?.email, () => store.mailbox?.id, () => store.isAdmin)
 const copied = computed(() => copyState.value === 'copied')
-const copyKey = computed(() => 'copy:' + store.mailbox?.id)
-const copyBlocked = computed(() => guard.blocked(copyKey.value) || (!store.isAdmin && copyState.value !== 'idle'))
 const copyFocus = ref<HTMLButtonElement | null>(null)
 const flight = ref(0)
 let lastMailboxId = store.mailbox?.id
-let feedbackTimer: number | undefined
-let copyVersion = 0
 
 const permanent = computed(() => store.mailbox?.expires_at === null)
 const rotationWarning = computed(() => store.rotationError && store.mailbox
@@ -60,47 +57,11 @@ watch(formats, available => {
     if (!available.includes(format.value)) format.value = 'random'
 })
 watch(() => store.mailbox?.id, id => {
-    copyVersion++
-    clearTimeout(feedbackTimer)
-    copyState.value = 'idle'
     dialog.value?.close()
     if (id === undefined) return
     if (lastMailboxId !== undefined && lastMailboxId !== id) flight.value++
     lastMailboxId = id
 })
-onBeforeUnmount(() => {
-    copyVersion++
-    clearTimeout(feedbackTimer)
-})
-
-function copyAddress() {
-    if (copyBlocked.value) return
-    return guard.run(copyKey.value, 0, writeAddress)
-}
-
-async function writeAddress() {
-    const address = store.mailbox?.email
-    if (!address) return
-    const version = ++copyVersion
-    clearTimeout(feedbackTimer)
-    try {
-        await navigator.clipboard.writeText(address)
-        if (version !== copyVersion || address !== store.mailbox?.email) return
-        copyState.value = 'copied'
-    } catch {
-        if (version !== copyVersion || address !== store.mailbox?.email || !addressText.value) return
-        const range = document.createRange()
-        range.selectNodeContents(addressText.value)
-        const selection = window.getSelection()
-        selection?.removeAllRanges()
-        selection?.addRange(range)
-        copyState.value = 'manual'
-        try {
-            if (document.execCommand('copy')) copyState.value = 'copied'
-        } catch {}
-    }
-    feedbackTimer = window.setTimeout(() => { copyState.value = 'idle' }, 2000)
-}
 
 function loadOptions() {
     return guard.run('options', 1000, () => store.loadOptions())

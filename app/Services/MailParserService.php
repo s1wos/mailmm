@@ -98,12 +98,15 @@ class MailParserService
             ?? $container->getChild(0);
     }
 
-    /** @param resource|string $original */
-    public function htmlPreview(mixed $original, ?callable $proxy = null): ?string
+    /**
+     * @param resource|string $original
+     * @param list<string>|null $plainAlternatives Collect original text/plain alternatives when supplied.
+     */
+    public function htmlPreview(mixed $original, ?callable $proxy = null, ?array &$plainAlternatives = null): ?string
     {
         $message = (new MailMimeParser)->parse($original, false);
         $remainingImageBytes = null;
-        [$hasHtml, $markup] = $this->previewPart($message, $remainingImageBytes, $proxy);
+        [$hasHtml, $markup] = $this->previewPart($message, $remainingImageBytes, $proxy, $plainAlternatives);
 
         return $hasHtml ? $markup : null;
     }
@@ -112,7 +115,7 @@ class MailParserService
      * @param array{ids: array<string,string>, locations: array<string,string>} $images
      * @return array{bool, string} Whether the section includes HTML, and its safe markup.
      */
-    private function previewPart(IMessagePart $part, ?int &$remainingImageBytes, ?callable $proxy,
+    private function previewPart(IMessagePart $part, ?int &$remainingImageBytes, ?callable $proxy, ?array &$plainAlternatives,
         array $images = ['ids' => [], 'locations' => []], string $base = MailHtmlPreview::MIME_BASE, bool $relatedRoot = false): array
     {
         $disposition = $part->getContentDisposition(null);
@@ -151,7 +154,7 @@ class MailParserService
         if ($type === 'multipart/related') {
             $root = $this->relatedRoot($part);
 
-            return $root ? $this->previewPart($root, $remainingImageBytes, $proxy,
+            return $root ? $this->previewPart($root, $remainingImageBytes, $proxy, $plainAlternatives,
                 $this->relatedImages($part, $root, $images, $base), $base, relatedRoot: true) : [false, ''];
         }
 
@@ -159,8 +162,12 @@ class MailParserService
         if ($type === 'multipart/alternative') {
             $plain = '';
             foreach (array_reverse($children) as $child) {
-                [$hasHtml, $markup] = $this->previewPart($child, $remainingImageBytes, $proxy, $images, $base);
+                [$hasHtml, $markup] = $this->previewPart($child, $remainingImageBytes, $proxy, $plainAlternatives, $images, $base);
                 if ($hasHtml) {
+                    if ($plainAlternatives !== null) {
+                        array_push($plainAlternatives, ...$this->alternativeTexts($children, $child));
+                    }
+
                     return [true, $markup];
                 }
                 if ($plain === '') {
@@ -174,7 +181,7 @@ class MailParserService
         $hasHtml = false;
         $sections = [];
         foreach ($children as $child) {
-            [$childHasHtml, $markup] = $this->previewPart($child, $remainingImageBytes, $proxy, $images, $base);
+            [$childHasHtml, $markup] = $this->previewPart($child, $remainingImageBytes, $proxy, $plainAlternatives, $images, $base);
             $hasHtml = $hasHtml || $childHasHtml;
             if ($markup !== '') {
                 $sections[] = $markup;
@@ -182,6 +189,19 @@ class MailParserService
         }
 
         return [$hasHtml, implode("\n", $sections)];
+    }
+
+    private function alternativeTexts(array $parts, IMessagePart $displayedPart): iterable
+    {
+        foreach ($parts as $part) {
+            if ($part === $displayedPart) {
+                continue;
+            }
+            $text = $this->bodyText($part, plainOnly: true);
+            if (trim($text ?? '') !== '') {
+                yield $text;
+            }
+        }
     }
 
     private function relatedImages(IMimePart $part, IMessagePart $root, array $images, string $base): array
@@ -216,42 +236,45 @@ class MailParserService
         return 'data:'.$type.';base64,'.base64_encode((string) $part->getBinaryContentStream());
     }
 
-    private function bodyText(IMessagePart $part): ?string
+    private function bodyText(IMessagePart $part, bool $plainOnly = false, bool $relatedRoot = false): ?string
     {
         if ($part->getContentDisposition() === 'attachment') {
             return null;
         }
         $type = $part->getContentType();
+        if ($plainOnly && ($type === 'multipart/digest' || (! $relatedRoot && ($part->getFilename() ?? '') !== ''))) {
+            return null;
+        }
         if ($type === 'text/plain') {
             return $this->text($part->getContent());
         }
-        if ($type === 'text/html') {
+        if (! $plainOnly && $type === 'text/html') {
             $html = $this->text($part->getContent());
 
             return $html === null || $html === '' ? null : self::readableHtml($html);
         }
-        if (! $part instanceof IMimePart || ! $part->isMultiPart()) {
+        if (! $part instanceof IMimePart || ! $part->isMultiPart() || ($plainOnly && ! str_starts_with($type, 'multipart/'))) {
             return null;
         }
 
         if ($type === 'multipart/related') {
             $root = $this->relatedRoot($part);
 
-            return $root ? $this->bodyText($root) : null;
+            return $root ? $this->bodyText($root, $plainOnly, relatedRoot: true) : null;
         }
 
         $sections = [];
         foreach ($part->getChildParts() as $child) {
-            $body = $this->bodyText($child);
+            $body = $this->bodyText($child, $plainOnly);
             if (trim($body ?? '') === '') {
                 continue;
             }
-            if ($type === 'multipart/alternative' && $child->getContentType() === 'text/plain') {
+            if (! $plainOnly && $type === 'multipart/alternative' && $child->getContentType() === 'text/plain') {
                 return $body;
             }
             $sections[] = $body;
         }
-        if ($type === 'multipart/alternative') {
+        if (! $plainOnly && $type === 'multipart/alternative') {
             return array_pop($sections);
         }
 

@@ -262,6 +262,7 @@ class MailDeliveryTest extends TestCase
             $message->update(['body_text' => $storedText]);
             $expected = $storedText ?: $text;
             $this->getJson('/api/messages/'.$message->id)->assertOk()->assertJsonPath('data.body_text', $expected)
+                ->assertJsonPath('data.alternative_text', $storedText ?: null)
                 ->assertJsonPath('data.html_preview', fn ($preview) => is_string($preview) && str_contains($preview, 'href="https://example.test/order"'))
                 ->assertJsonMissingPath('data.body_html');
             $this->getJson('/admin/messages/'.$message->id)->assertOk()->assertJsonPath('letter.body_text', $expected)

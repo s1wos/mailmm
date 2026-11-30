@@ -29,7 +29,7 @@ final class MailHtmlPreview
     private const ATTRIBUTES = [
         'abbr', 'align', 'alt', 'aria-hidden', 'aria-label', 'bgcolor', 'border', 'cellpadding',
         'cellspacing', 'class', 'color', 'colspan', 'dir', 'face', 'headers', 'height', 'hspace',
-        'id', 'lang', 'nowrap', 'reversed', 'role', 'rowspan', 'scope', 'size', 'span', 'start',
+        'hidden', 'id', 'lang', 'nowrap', 'reversed', 'role', 'rowspan', 'scope', 'size', 'span', 'start',
         'style', 'title', 'type', 'valign', 'vspace', 'width',
     ];
 

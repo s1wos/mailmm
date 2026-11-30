@@ -13,13 +13,16 @@ class MessageResource extends JsonResource
     public function toArray(Request $request): array
     {
         $owner = $request->user();
+        $plainAlternatives = [];
+        $html = $this->resource->htmlPreview($plainAlternatives);
 
         return [
             'id' => $this->id,
             'from' => $this->from,
             'subject' => $this->subject,
             'body_text' => $this->resource->readableBody(),
-            'html_preview' => $this->resource->htmlPreview(),
+            'html_preview' => $html,
+            'alternative_text' => $plainAlternatives ? implode("\n", $plainAlternatives) : null,
             'received_at' => $this->received_at->toISOString(),
             'expires_at' => Message::expiresAt($this->received_at)->toISOString(),
             'forwarding' => $this->when($owner && ! $owner->is_admin, fn () => ForwardingRequests::availability($this->resource)),

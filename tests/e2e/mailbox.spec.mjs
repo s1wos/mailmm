@@ -238,6 +238,97 @@ test('both readers can switch to the text alternative when the only image is una
     await readAlternative()
 })
 
+test('a guest copies the visible verification code from HTML and sees no button for conflicting MIME alternatives', async ({ page, context, stack }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: stack.url })
+    await openRealtimeMailbox(page, stack.url)
+    const recipient = await page.locator('.address-value').textContent()
+    await deliver(stack.smtp, recipient, {
+        subject: 'Заказ №98765',
+        html: '<p style="display:none">Код для входа 111111</p>'
+            + '<p style="opacity:0">Код для входа 222222</p>'
+            + '<p style="height:0;overflow:hidden">Код для входа 333333</p>'
+            + '<p>Код для входа <strong><span>004</span><span>219</span></strong></p>',
+    })
+    await deliver(stack.smtp, recipient, {
+        subject: 'Разные варианты письма',
+        html: '<p>Verification code: 456789</p>', text: 'Verification code: 987654',
+    })
+
+    await page.getByRole('button', { name: /Заказ №98765/ }).click()
+    const frame = page.frameLocator('iframe[title="Содержимое письма"]')
+    await expect(frame.locator('strong')).toHaveText('004219', { timeout: 30_000 })
+    await expect(frame.getByText(/111111/)).toBeHidden()
+    const copy = page.getByRole('button', { name: /Скопировать код/ })
+    await expect(copy).toBeVisible()
+    await copy.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(copy).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('004219')
+
+    await page.getByRole('button', { name: /Разные варианты письма/ }).click()
+    await expect(frame.getByText('Verification code: 456789')).toBeVisible({ timeout: 30_000 })
+    await expect(copy).toHaveCount(0)
+    await page.getByRole('button', { name: 'Показать текстовую версию' }).click()
+    await expect(page.getByText('Verification code: 987654', { exact: true })).toBeVisible()
+    await expect(copy).toHaveCount(0)
+})
+
+test('a pending verification code copy cannot overwrite manual selection in the next letter', async ({ page, stack }) => {
+    await openRealtimeMailbox(page, stack.url)
+    const recipient = await page.locator('.address-value').textContent()
+    await deliver(stack.smtp, recipient, { subject: 'Первое письмо', text: 'Код для входа 003456' })
+    await deliver(stack.smtp, recipient, { subject: 'Второе письмо', text: 'Код для входа 007890' })
+    await page.evaluate(() => {
+        window.writes = []
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: value => {
+            window.writes.push(value)
+            if (window.writes.length === 1) return new Promise(resolve => { window.releaseClipboard = resolve })
+            return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'))
+        } } })
+        document.execCommand = () => false
+    })
+
+    const copy = page.getByRole('button', { name: /Скопировать код/ })
+    await page.getByRole('button', { name: /Первое письмо/ }).click()
+    await copy.click()
+    await expect.poll(() => page.evaluate(() => window.writes)).toEqual(['003456'])
+    await page.getByRole('button', { name: /Второе письмо/ }).click()
+    await copy.press('Space')
+    const manual = page.getByText('Код выделен. Скопируйте его через меню браузера.', { exact: true })
+    await expect(manual).toBeVisible()
+    expect(await page.evaluate(() => window.writes)).toEqual(['003456', '007890'])
+    expect(await page.evaluate(() => window.getSelection().toString())).toBe('007890')
+
+    await page.evaluate(() => window.releaseClipboard())
+    await expect(manual).toBeVisible()
+    await expect(page.getByText('Код скопирован', { exact: true })).toHaveCount(0)
+    expect(await page.evaluate(() => window.getSelection().toString())).toBe('007890')
+})
+
+test('a permanent mailbox owner reads a verification code without the guest copy control', async ({ page, browser, stack }) => {
+    await login(page, stack.url, stack.admin)
+    await page.goto(stack.url + '/admin/mailboxes')
+    await page.getByLabel('Имя до @').fill('verification-owner')
+    await page.getByRole('button', { name: 'Создать ящик' }).click()
+    const credentials = page.locator('.credentials code')
+    await expect(credentials).toHaveCount(2)
+    const [email, password] = await credentials.allTextContents()
+
+    const owner = await browser.newPage()
+    try {
+        await login(owner, stack.url, { email, password })
+        await openRealtimeMailbox(owner, stack.url)
+        await deliver(stack.smtp, email, { subject: 'Письмо владельцу', text: 'Код для входа 004219' })
+        await owner.getByRole('button', { name: /Письмо владельцу/ }).click()
+        await expect(owner.getByText('Код для входа 004219', { exact: true })).toBeVisible({ timeout: 30_000 })
+        await expect(owner.getByRole('button', { name: /Скопировать код/ })).toHaveCount(0)
+    } finally {
+        await owner.close()
+    }
+})
+
 test('the attachment indicator stays beside the time when a long subject is truncated', async ({ page, stack }) => {
     await openRealtimeMailbox(page, stack.url)
     const recipient = await page.locator('.address-value').textContent()

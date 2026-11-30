@@ -89,7 +89,8 @@ class Message extends Model
         return $this->body_text;
     }
 
-    public function htmlPreview(): ?string
+    /** @param list<string>|null $plainAlternatives */
+    public function htmlPreview(?array &$plainAlternatives = null): ?string
     {
         $proxy = MailImageUrl::forMessage($this->id);
         if ($this->hasOriginal() && preg_match('/\A[a-f0-9]{64}\z/', $this->delivery_key ?? '')
@@ -101,7 +102,7 @@ class Message extends Model
                     $digest = hash_init('sha256');
                     if (hash_update_stream($digest, $stream) === $this->raw_size
                         && hash_equals($this->raw_sha256, hash_final($digest)) && rewind($stream)) {
-                        return app(MailParserService::class)->htmlPreview($stream, $proxy);
+                        return app(MailParserService::class)->htmlPreview($stream, $proxy, $plainAlternatives);
                     }
                 }
             } catch (\Exception|\ValueError) {
@@ -113,7 +114,13 @@ class Message extends Model
             }
         }
 
-        return MailHtmlPreview::render($this->body_html ?? '', proxy: $proxy);
+        $html = MailHtmlPreview::render($this->body_html ?? '', proxy: $proxy);
+        if ($plainAlternatives !== null) {
+            $plainAlternatives = $this->delivery_key === null && $html !== null && trim($this->body_text ?? '') !== ''
+                ? [$this->body_text] : [];
+        }
+
+        return $html;
     }
 
     public function email(): BelongsTo

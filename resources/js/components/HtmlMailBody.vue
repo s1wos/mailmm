@@ -3,8 +3,9 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { splitMailLinks } from './mailLinks'
 import PlainMailBody from './PlainMailBody.vue'
 
-const props = defineProps<{ html: string, plainText?: string | null }>()
+const props = defineProps<{ html: string, plainText?: string | null, readVisibleText?: boolean }>()
 const textOnly = defineModel<boolean>('textOnly', { default: false })
+const emit = defineEmits<{ 'visible-text': [text: string, html: string] }>()
 const frame = ref<HTMLIFrameElement | null>(null)
 let observer: ResizeObserver | undefined
 
@@ -50,6 +51,42 @@ function linkifyText(doc: Document) {
     }
 }
 
+function visibleText(doc: Document): string {
+    const root = doc.documentElement
+    const view = doc.defaultView
+    if (!view || !root.getClientRects().length) return ''
+
+    // innerText includes transparent and fully clipped preheaders. Keep native inline and block
+    // spacing while excluding their text, without changing sender styles or detaching elements.
+    const omitted: [Text, string][] = []
+    const pending: Element[] = [root]
+    const clipped = ['hidden', 'clip']
+    while (pending.length) {
+        const element = pending.pop()!
+        const style = view.getComputedStyle(element)
+        if (style.display === 'none') continue
+        const box = style.display !== 'inline' && style.display !== 'contents'
+        if (style.opacity === '0'
+            || (box && clipped.includes(style.overflowY) && element.clientHeight === 0)
+            || (box && clipped.includes(style.overflowX) && element.clientWidth === 0)) {
+            const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+            while (walker.nextNode()) {
+                const node = walker.currentNode as Text
+                if (node.parentElement?.localName !== 'style') omitted.push([node, node.data])
+            }
+            continue
+        }
+        for (let child = element.lastElementChild; child; child = child.previousElementSibling) pending.push(child)
+    }
+
+    try {
+        for (const [node] of omitted) node.data = ''
+        return root.innerText
+    } finally {
+        for (const [node, original] of omitted) node.data = original
+    }
+}
+
 function onLoad(event: Event) {
     const element = frame.value
     const doc = element?.contentDocument
@@ -63,6 +100,9 @@ function onLoad(event: Event) {
         element.style.height = Math.min(12000, Math.ceil(height)) + 'px'
     }
     resize()
+    if (props.readVisibleText) {
+        emit('visible-text', visibleText(doc), props.html)
+    }
     observer = new ResizeObserver(resize)
     observer.observe(doc.body)
 }
