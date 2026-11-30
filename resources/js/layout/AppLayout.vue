@@ -16,8 +16,10 @@ const main = ref<HTMLElement | null>(null)
 const renderedPath = ref('')
 
 onMounted(() => { renderedPath.value = route.path })
-watch([() => route.fullPath, renderedPath, () => store.loading], ([fullPath, rendered, loading]) => {
-    if (rendered === route.path && (rendered !== '/' || !loading)) finishScrollRestoration(fullPath)
+watch([() => route.fullPath, renderedPath, () => store.loading || store.rotating], ([fullPath, rendered, loading]) => {
+    if (rendered === route.path && (rendered !== '/' || !loading)) {
+        finishScrollRestoration(fullPath, store.mailbox?.id, store.messages)
+    }
 }, { flush: 'post' })
 
 watch(() => route.path, async () => {

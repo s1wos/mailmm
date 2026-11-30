@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { AtSign, Check, Clock3, Copy, Forward, Infinity as InfinityIcon, Repeat2, X } from '@lucide/vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { useEmailStore } from '../stores/emailStore'
 import { useActionGuard } from '../useActionGuard'
 import { useCopyText } from '../useCopyText'
@@ -11,6 +11,7 @@ import MailboxWarning from './MailboxWarning.vue'
 
 const props = defineProps<{ now: number }>()
 const store = useEmailStore()
+const router = useRouter()
 const guard = useActionGuard(() => store.isAdmin)
 const dialog = ref<HTMLDialogElement | null>(null)
 const pressedBackdrop = ref(false)
@@ -90,6 +91,7 @@ function openRotation() {
 
 async function confirmRotation() {
     if (!canConfirm.value) return
+    const from = router.currentRoute.value
     choiceError.value = ''
     const correction = await store.rotate({ domain: domain.value || undefined, format: format.value })
     if (correction) {
@@ -100,7 +102,7 @@ async function confirmRotation() {
     }
     dialog.value?.close()
     await nextTick()
-    if (store.mailbox) copyFocus.value?.focus({ preventScroll: true })
+    if (store.mailbox && router.currentRoute.value === from) copyFocus.value?.focus({ preventScroll: true })
 }
 </script>
 

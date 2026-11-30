@@ -4,8 +4,120 @@ import { createPinia } from 'pinia'
 import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import {
+    finishScrollRestoration, readInboxAnchor, readerMatchesList, resetScrollRestoration, resolveInboxRow, scrollBehavior,
+} from '../../resources/js/router/scroll.ts'
 import { useEmailStore } from '../../resources/js/stores/emailStore.ts'
 import { loadComponent } from './vueFixture.ts'
+
+const anchor = {
+    mailboxId: 12, messageId: 35, rowTop: -6.5,
+    documentTop: 1200, listTop: 0, neighbors: [36, 34, 37, 33],
+}
+
+test('a reader restores a complete inbox anchor from its own adjacent list entry', () => {
+    const list = { current: '/', position: 4, forward: '/#reader', inboxAnchor: anchor }
+    const reader = { current: '/#reader', back: '/', position: 5, listPosition: 4, mailboxId: 12, messageId: 35 }
+    assert.deepEqual(readInboxAnchor(list), anchor)
+    assert.equal(readerMatchesList(reader), true)
+    assert.equal(readerMatchesList({ ...reader, back: '/?lang=ru', position: 1, listPosition: 0 }), true)
+    assert.equal(readerMatchesList({ ...reader, current: '/help' }), false)
+    assert.equal(readerMatchesList({ ...reader, back: '/help' }), false)
+    assert.equal(readerMatchesList({ ...reader, listPosition: 2 }), false)
+    assert.equal(readerMatchesList({ ...reader, position: 0, listPosition: -1 }), false)
+    assert.equal(readerMatchesList({ ...reader, position: '5' }), false)
+    assert.equal(readerMatchesList({ ...reader, mailboxId: 0 }), false)
+    assert.equal(readerMatchesList({ ...reader, messageId: '35' }), false)
+    assert.equal(readerMatchesList({ current: '/#reader', back: null, position: 0 }), false)
+    assert.equal(readerMatchesList(null), false)
+})
+
+test('missing or malformed reader history carries no usable inbox position', () => {
+    assert.equal(readInboxAnchor(null), null)
+    assert.equal(readInboxAnchor({ current: '/' }), null)
+    for (const inboxAnchor of [
+        { messageId: 35 },
+        { ...anchor, mailboxId: '12' },
+        { ...anchor, rowTop: NaN },
+        { ...anchor, neighbors: [36, '34'] },
+    ]) {
+        assert.equal(readInboxAnchor({ current: '/', inboxAnchor }), null)
+    }
+})
+
+test('return picks the same message after arrivals or the closest surviving original neighbor', () => {
+    assert.equal(resolveInboxRow(anchor, 12, [101, 100, 37, 36, 35, 34, 33]), 35)
+    assert.equal(resolveInboxRow(anchor, 12, [101, 37, 34, 33]), 34)
+    assert.equal(resolveInboxRow(anchor, 12, [101, 37, 33]), 37)
+    assert.equal(resolveInboxRow(anchor, 12, [101]), null)
+    assert.equal(resolveInboxRow(anchor, 12, []), null)
+    assert.equal(resolveInboxRow(anchor, 13, [35, 34, 33]), null)
+    assert.equal(resolveInboxRow(anchor, undefined, [35]), null)
+})
+
+test('paired Back restores the row once even when savedPosition arrives after the inbox renders', async t => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: {} }] })
+    const saved = { left: 0, top: 850 }
+    const history = { state: { current: '/', position: 4, forward: '/#reader', inboxAnchor: anchor } }
+    let scrollY = 0
+    // Two new rows have pushed the opened message down by 124 pixels.
+    const row = {
+        closest: () => null,
+        getBoundingClientRect: () => ({ top: anchor.documentTop + anchor.rowTop + 124 - scrollY }),
+        focus: t.mock.fn(),
+    }
+    Object.assign(globalThis, {
+        history,
+        window: {
+            history, scrollTo: ({ top }: { top: number }) => { scrollY = top },
+            scrollBy: ({ top }: { top: number }) => { scrollY += top },
+        },
+        document: { getElementById: (id: string) => id === 'letter-35' ? row : null },
+    })
+    t.after(() => {
+        resetScrollRestoration()
+        for (const key of ['document', 'history', 'window']) Reflect.deleteProperty(globalThis, key)
+    })
+    const finishInbox = () => finishScrollRestoration('/', anchor.mailboxId, [{ id: 101 }, { id: 100 }, { id: 35 }])
+    for (const renderedFirst of [false, true]) {
+        resetScrollRestoration()
+        scrollY = 0
+        row.focus.mock.resetCalls()
+        if (renderedFirst) finishInbox()
+        assert.equal(await scrollBehavior(router.resolve('/'), router.resolve('/#reader'), saved), false)
+        if (!renderedFirst) {
+            assert.equal(row.focus.mock.callCount(), 0)
+            finishInbox()
+        }
+        finishInbox()
+        assert.equal(row.getBoundingClientRect().top, anchor.rowTop)
+        assert.deepEqual(row.focus.mock.calls.map(call => call.arguments), [[{ preventScroll: true }]])
+    }
+})
+
+test('Back from Help still restores document scroll even when the inbox has an old reader anchor', async t => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+        { path: '/', component: {} }, { path: '/help', component: {} },
+    ] })
+    const saved = { left: 0, top: 850 }
+    const calls: unknown[] = []
+    const history = { state: { current: '/', position: 4, forward: '/help', inboxAnchor: anchor } }
+    Object.assign(globalThis, { history, window: { history, scrollTo: (options: unknown) => calls.push(options) } })
+    resetScrollRestoration()
+    t.after(() => {
+        resetScrollRestoration()
+        Reflect.deleteProperty(globalThis, 'history')
+        Reflect.deleteProperty(globalThis, 'window')
+    })
+
+    assert.equal(await scrollBehavior(router.resolve('/'), router.resolve('/help'), saved), false)
+    finishScrollRestoration('/help')
+    assert.deepEqual(calls, [])
+    finishScrollRestoration('/', anchor.mailboxId, [{ id: anchor.messageId }])
+    assert.deepEqual(calls, [saved])
+    finishScrollRestoration('/', anchor.mailboxId, [{ id: anchor.messageId }])
+    assert.deepEqual(calls, [saved])
+})
 
 test('the public reader opens the panel form only for a forwardable owner letter', async () => {
     const Reader = await loadComponent('/resources/js/components/MessageReader.vue')

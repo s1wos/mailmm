@@ -32,6 +32,20 @@ class InvalidAddressChoice extends Error {
 }
 class ServiceUnavailable extends Error {}
 
+class MessageMissing extends Error {
+    constructor() { super('Письмо больше недоступно.') }
+}
+
+class RateLimited extends Error {
+    retryDelay: number | null
+    constructor(retryAfter: string | null) {
+        super('Слишком много запросов. Повторите позже.')
+        const delay = retryAfter && /^\d+$/.test(retryAfter)
+            ? Number(retryAfter) * 1000 : Date.parse(retryAfter ?? '') - Date.now()
+        this.retryDelay = Number.isFinite(delay) && delay <= 2_147_483_647 ? Math.max(0, delay) : null
+    }
+}
+
 class MailboxChanged extends Error {
     constructor() { super('В другой вкладке уже выбран новый адрес.') }
 }
@@ -52,13 +66,13 @@ async function checkResponse(response: Response) {
             throw new InvalidAddressChoice(body?.errors?.domain?.[0] ?? body?.errors?.format?.[0]
                 ?? 'Проверьте доступные домены и форматы.', body?.options)
         }
-        if (response.status === 404) throw new Error('Письмо больше недоступно.')
+        if (response.status === 404) throw new MessageMissing()
         if (response.status === 409) throw new MailboxChanged()
         if (response.status === 429) {
             if (body?.code === 'guest_issuance_quota_exceeded') {
                 throw new IssuanceQuotaExceeded()
             }
-            throw new Error('Слишком много запросов. Повторите позже.')
+            throw new RateLimited(response.headers.get('Retry-After'))
         }
         if (response.status === 419) throw new Error('Сессия изменилась. Перезагрузите страницу.')
         if (response.status >= 500) throw new ServiceUnavailable('Сервис временно недоступен. Попробуйте ещё раз.')
@@ -97,6 +111,7 @@ export const useEmailStore = defineStore('email', () => {
     const selectedId = ref<number | null>(null)
     const detail = ref<EmailMessage | null>(null)
     const detailError = ref('')
+    const detailFailure = ref<'missing' | 'rate-limited' | 'temporary' | null>(null)
     const checkedAt = ref<number | null>(null)
     const loading = ref(false)
     const rotating = ref(false)
@@ -122,6 +137,7 @@ export const useEmailStore = defineStore('email', () => {
     let inboxSnapshot: string | null = null
     let expiryRecoveryBoundary: ReceiptPosition | null = null
     let detailRequest: AbortController | null = null
+    let detailRetry: ReturnType<typeof setTimeout> | undefined
     let clock: { time: number, mark: number, wallTime: number } | null = null
 
     function anchoredNow() {
@@ -160,6 +176,7 @@ export const useEmailStore = defineStore('email', () => {
         }
         const signal = options.signal ?? AbortSignal.timeout(requestTimeout)
         const response = await fetch(path, { method, headers, signal, body: options.body, credentials: 'same-origin', cache: 'no-store' })
+        if (signal.aborted) throw signal.reason
         if (response.status === 401) {
             const revoked = new SocketError('access_revoked')
             if (version === revision && box === mailbox.value?.id) revoke(revoked)
@@ -212,21 +229,29 @@ export const useEmailStore = defineStore('email', () => {
     }
 
     function closeMessage() {
+        clearTimeout(detailRetry)
+        detailRetry = undefined
         detailRequest?.abort()
         detailRequest = null
         selectedId.value = null
         detail.value = null
         detailError.value = ''
+        detailFailure.value = null
     }
 
     async function openMessage(id: number) {
         const box = mailbox.value?.id
         if (!box || !messages.value.some(message => message.id === id)) return
         closeMessage()
+        selectedId.value = id
+        await readMessage(box, id, true)
+    }
+
+    async function readMessage(box: number, id: number, allowRetry: boolean) {
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), requestTimeout)
         detailRequest = controller
-        selectedId.value = id
+        detailFailure.value = null
         try {
             const response = await request('/api/messages/' + id, { signal: controller.signal })
             const payload: { data: EmailMessage } = await response.json()
@@ -238,7 +263,22 @@ export const useEmailStore = defineStore('email', () => {
             }
             detail.value = payload.data
         } catch (cause) {
-            if (controller === detailRequest) detailError.value = describe(cause)
+            if (controller !== detailRequest) return
+            if (cause instanceof MessageMissing) {
+                messages.value = messages.value.filter(row => row.id !== id)
+                closeMessage()
+                detailFailure.value = 'missing'
+                return
+            }
+            detailFailure.value = cause instanceof RateLimited ? 'rate-limited' : 'temporary'
+            if (cause instanceof RateLimited && allowRetry && cause.retryDelay !== null) {
+                detailRetry = setTimeout(() => {
+                    detailRetry = undefined
+                    if (mailbox.value?.id === box && selectedId.value === id) void readMessage(box, id, false)
+                }, cause.retryDelay)
+                return
+            }
+            detailError.value = describe(cause)
         } finally {
             clearTimeout(timer)
             if (controller === detailRequest) detailRequest = null
@@ -614,7 +654,7 @@ export const useEmailStore = defineStore('email', () => {
 
     return {
         mailbox, panelUrl, isAdmin, grantExpiresAt, checkSocket, checkingSocket, revoke, suspendAccess, reauthorizing, socketMailboxId,
-        messages, nextCursor, loadingMore, moreError, selectedId, detail, detailError,
+        messages, nextCursor, loadingMore, moreError, selectedId, detail, detailError, detailFailure,
         checkedAt, loading, rotating, error, rotationError, issuancePaused, bootstrapFailure, serverNow, setClock, refresh, rotate, expire, loadMore, openMessage, closeMessage,
         domainOptions, optionsLoading, optionsError, loadOptions, resetSession,
     }

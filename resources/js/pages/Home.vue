@@ -3,15 +3,18 @@ const inboxPositions = new Map<number, { mailboxId: number, top: number }>()
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watchPostEffect } from 'vue'
+import { computed, nextTick, onMounted, ref, watch, watchEffect, watchPostEffect } from 'vue'
+import { useRouter } from 'vue-router'
 import { Check, ChevronDown, Inbox, Mail, MailOpen, Paperclip, RefreshCw } from '@lucide/vue'
 import { useMailboxSync } from '../useMailboxSync'
 import { useEmailStore } from '../stores/emailStore'
+import { readerMatchesList, type InboxAnchor } from '../router/scroll'
 import AddressCard from '../components/AddressCard.vue'
 import MessageReader from '../components/MessageReader.vue'
 import MailboxWarning from '../components/MailboxWarning.vue'
 
 const store = useEmailStore()
+const router = useRouter()
 const { now, online, guard, manualCheck, manualDisabled, refreshWarning, statusText, checkMail } = useMailboxSync(store)
 const inboxTitle = ref<HTMLElement | null>(null)
 const letterList = ref<HTMLUListElement | null>(null)
@@ -43,13 +46,91 @@ const messageDate = (value: string) => {
     const received = new Date(value)
     return received.toDateString() === new Date(now.value).toDateString() ? time.format(received) : shortDate.format(received)
 }
-async function openMessage(id: number) {
-    const action = guard.run('open:' + id, 1000, () => store.openMessage(id))
-    if (!action) return
-    await nextTick()
-    document.getElementById('letter-subject')?.focus()
+function readMessage(id: number) {
+    const request = store.openMessage(id)
+    void nextTick(() => {
+        if (store.selectedId === id) document.getElementById('letter-subject')?.focus()
+    })
+    return request
 }
+
+function retryMessage() {
+    const id = store.selectedId
+    if (id !== null) return guard.run('retry:' + id, 1000, () => readMessage(id))
+}
+
+function openMessage(id: number) {
+    return guard.run('open:' + id, 1000, () => {
+        const entry = history.state
+        if (router.currentRoute.value.fullPath === '/#reader') {
+            // After rotation the wide list can select another letter in this reader entry.
+            if (entry.messageId !== id) return router.replace({ path: '/', hash: '#reader', force: true, state: { messageId: id } })
+            return
+        }
+        if (!window.matchMedia('(max-width: 600px)').matches) return readMessage(id)
+        const row = document.getElementById('letter-' + id)
+        const list = letterList.value
+        if (!store.mailbox || !row || !list) return
+        const index = store.messages.findIndex(message => message.id === id)
+        const neighbors: number[] = []
+        for (let distance = 1; index - distance >= 0 || index + distance < store.messages.length; distance++) {
+            if (index - distance >= 0) neighbors.push(store.messages[index - distance].id)
+            if (index + distance < store.messages.length) neighbors.push(store.messages[index + distance].id)
+        }
+        const mailboxId = store.mailbox.id
+        const inboxAnchor: InboxAnchor = {
+            mailboxId, messageId: id, neighbors, rowTop: row.getBoundingClientRect().top,
+            documentTop: window.scrollY, listTop: list.scrollTop,
+        }
+        history.replaceState({ ...entry, inboxAnchor }, '')
+        return router.push({ path: '/', hash: '#reader', state: { mailboxId, messageId: id, listPosition: entry.position } })
+    })
+}
+
+let returningToList = false
+function returnToList(usePair = true) {
+    if (returningToList) return
+    returningToList = true
+    if (usePair && readerMatchesList(history.state)) {
+        router.back()
+        return
+    }
+    // An unavailable Forward entry may itself have a Forward destination.
+    // Replacing it keeps the rest of the browser history reachable.
+    void router.replace({ path: '/', state: { mailboxId: null, messageId: null, listPosition: null } }).then(failure => {
+        if (!failure && router.currentRoute.value.fullPath === '/') inboxTitle.value?.focus()
+    })
+}
+
+onMounted(() => {
+    watch(router.currentRoute, (to, from, onCleanup) => {
+        returningToList = false
+        if (to.fullPath !== '/#reader') {
+            if (from?.path === '/' && to.path !== '/') store.closeMessage()
+            return
+        }
+        const entry = history.state
+        if (!readerMatchesList(entry)) { returnToList(false); return }
+        let opened = false
+        const stop = watchEffect(() => {
+            if (store.loading && !opened) return
+            if (store.rotating || store.mailbox?.id !== entry.mailboxId
+                || !store.messages.some(row => row.id === entry.messageId)
+                || (opened && store.selectedId !== entry.messageId)) {
+                returnToList(opened)
+                return
+            }
+            if (!opened) {
+                opened = true
+                void readMessage(entry.messageId)
+            }
+        })
+        onCleanup(() => { stop(); store.closeMessage() })
+    }, { immediate: true })
+})
+
 async function back() {
+    if (router.currentRoute.value.fullPath === '/#reader') { returnToList(); return }
     const id = store.selectedId
     if (!guard.run('back:' + id, 300, () => { store.closeMessage(); return true })) return
     await nextTick()
@@ -58,6 +139,7 @@ async function back() {
 }
 
 async function loadMore() {
+    const from = router.currentRoute.value
     const lastId = store.messages.at(-1)?.id
     const action = guard.run('more:' + store.nextCursor, 1000, () => store.loadMore())
     if (!action) return
@@ -66,7 +148,7 @@ async function loadMore() {
     const firstNew = previous >= 0 ? store.messages[previous + 1] : undefined
     if (!firstNew) return
     await nextTick()
-    document.getElementById('letter-' + firstNew.id)?.focus()
+    if (router.currentRoute.value === from) document.getElementById('letter-' + firstNew.id)?.focus()
 }
 
 </script>
@@ -126,7 +208,7 @@ async function loadMore() {
                         </button>
                     </div>
                     <MessageReader v-if="selected" :summary="selected" :message="store.detail" :error="store.detailError"
-                        @back="back" @retry="openMessage(selected.id)" />
+                        @back="back" @retry="retryMessage" />
                     <div v-else class="reader-placeholder"><MailOpen aria-hidden="true" /><p>Выберите письмо для чтения</p></div>
                 </div>
                 <div class="mail-status">

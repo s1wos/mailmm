@@ -796,6 +796,103 @@ test('loads one selected body on demand and ignores an older selection resolving
     assert.equal(store.detail, null)
 })
 
+test('a current detail 404 drops only the missing row and a temporary error keeps the reader open', async t => {
+    const store = useEmailStore()
+    store.mailbox = first
+    store.messages = [message, { ...message, id: 3 }]
+    t.mock.method(globalThis, 'fetch', async (path: string) => new Response(null, { status: path.endsWith('/4') ? 404 : 503 }))
+    await store.openMessage(4)
+    assert.equal(store.detailFailure, 'missing')
+    assert.equal(store.selectedId, null)
+    assert.deepEqual(store.messages.map(row => row.id), [3])
+    await store.openMessage(3)
+    assert.equal(store.selectedId, 3)
+    assert.equal(store.detailFailure, 'temporary')
+    assert.match(store.detailError, /временно недоступен/)
+})
+
+test('one selection retries a 429 exactly once after Retry-After', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const store = useEmailStore()
+    store.mailbox = first
+    store.messages = [message]
+    const read = t.mock.method(globalThis, 'fetch', async () => new Response(null, {
+        status: 429, headers: { 'Retry-After': '2' },
+    }))
+    await store.openMessage(4)
+    assert.equal(store.detailFailure, 'rate-limited')
+    assert.equal(store.selectedId, 4)
+    t.mock.timers.tick(1999)
+    assert.equal(read.mock.callCount(), 1)
+    t.mock.timers.tick(1)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(read.mock.callCount(), 2)
+    assert.match(store.detailError, /Слишком много/)
+    t.mock.timers.tick(60_000)
+    assert.equal(read.mock.callCount(), 2)
+})
+
+test('a successful retry after an HTTP-date supplies the selected message', async t => {
+    const now = Date.UTC(2026, 0, 1)
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+    const store = useEmailStore()
+    store.mailbox = first
+    store.messages = [message]
+    let reads = 0
+    t.mock.method(globalThis, 'fetch', async () => ++reads === 1
+        ? new Response(null, { status: 429, headers: { 'Retry-After': new Date(now + 3000).toUTCString() } })
+        : detail(4))
+    await store.openMessage(4)
+    t.mock.timers.tick(2999)
+    assert.equal(reads, 1)
+    t.mock.timers.tick(1)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(reads, 2)
+    assert.equal(store.detail?.id, 4)
+    assert.equal(store.detailFailure, null)
+    assert.equal(store.detailError, '')
+})
+
+for (const leave of ['back', 'other message', 'mailbox change']) {
+    test(leave + ' cancels a scheduled detail retry', async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] })
+        const store = useEmailStore()
+        store.mailbox = first
+        store.messages = [message, { ...message, id: 3 }]
+        const read = t.mock.method(globalThis, 'fetch', async (path: string) => path.endsWith('/4')
+            ? new Response(null, { status: 429, headers: { 'Retry-After': '1' } }) : detail(3))
+        await store.openMessage(4)
+        assert.equal(store.detailFailure, 'rate-limited')
+        if (leave === 'back') store.closeMessage()
+        else if (leave === 'other message') await store.openMessage(3)
+        else store.resetSession()
+        const count = read.mock.callCount()
+        t.mock.timers.tick(10_000)
+        assert.equal(read.mock.callCount(), count)
+        assert.equal(store.detailFailure, null)
+    })
+}
+
+for (const status of [401, 404, 429]) {
+    test('a canceled detail ' + status + ' leaves the new selection intact', async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] })
+        const store = useEmailStore()
+        store.mailbox = first
+        store.messages = [message, { ...message, id: 3 }]
+        const pending = Promise.withResolvers<Response>()
+        const read = t.mock.method(globalThis, 'fetch', async (path: string) => path.endsWith('/4') ? pending.promise : detail(3))
+        const oldRead = store.openMessage(4)
+        await store.openMessage(3)
+        pending.resolve(new Response(null, { status, headers: { 'Retry-After': '1' } }))
+        await oldRead
+        t.mock.timers.tick(10_000)
+        assert.equal(read.mock.callCount(), 2)
+        assert.equal(store.detail?.id, 3)
+        assert.equal(store.detailFailure, null)
+        assert.deepEqual(store.messages.map(row => row.id), [4, 3])
+    })
+}
+
 test('a stale rotation sends the confirmed mailbox id and reads the newer address without rotating again', async (t) => {
     const rotations: (string | null)[] = []
     let current = first
