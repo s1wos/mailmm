@@ -24,7 +24,7 @@ final class MailboxSocketWorker
 
     public function __construct()
     {
-        $command = [PHP_BINARY, base_path('artisan'), 'mail:socket-read', '--worker', '--no-ansi'];
+        $command = [PHP_BINARY, base_path('artisan'), 'mail:socket-read', '--no-ansi'];
         if (PHP_OS_FAMILY === 'Windows') {
             $this->input = new InputStream;
             $this->process = new Process($command, base_path(), input: $this->input, timeout: null);

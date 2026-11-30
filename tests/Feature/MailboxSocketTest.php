@@ -91,7 +91,7 @@ class MailboxSocketTest extends TestCase
         if (PHP_OS_FAMILY === 'Windows' && (new Process([PHP_BINARY, '-r', 'exit(extension_loaded("pdo_sqlite") ? 0 : 1);']))->run() !== 0) {
             $php = [PHP_BINARY, '-d', 'extension=pdo_sqlite'];
         }
-        $worker = new Process([...$php, base_path('artisan'), 'mail:socket-read', '--worker', '--no-ansi'], base_path(), [
+        $worker = new Process([...$php, base_path('artisan'), 'mail:socket-read', '--no-ansi'], base_path(), [
             'APP_ENV' => 'testing', 'CACHE_STORE' => 'file', 'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => $database,
             'DB_URL' => '', 'SESSION_DRIVER' => 'array',
         ], $input, 20);

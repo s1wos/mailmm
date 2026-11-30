@@ -46,16 +46,6 @@ class MailParserService
         );
     }
 
-    /**
-     * @param  resource  $stream
-     * @return array{string, ?string}
-     */
-    public function senderFromOriginal(mixed $stream): array
-    {
-        // Requesting the root header leaves the MIME body untouched.
-        return $this->sender((new MailMimeParser)->parse($stream, false));
-    }
-
     /** @return array{string, ?string} */
     private function sender(IMimePart $message): array
     {

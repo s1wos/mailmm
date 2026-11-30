@@ -99,7 +99,7 @@ class Message extends Model
     }
 
     /** @return resource|null The caller closes the stream. */
-    public function openVerifiedOriginal()
+    private function openVerifiedOriginal()
     {
         if (! $this->hasOriginal() || ! preg_match('/\A[a-f0-9]{64}\z/', $this->delivery_key ?? '')
             || $this->raw_path !== self::originalPath($this->delivery_key)) {
