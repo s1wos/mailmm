@@ -18,6 +18,7 @@ import PanelIcon from './PanelIcon.vue'
 import PanelNav from './PanelNav.vue'
 import { PanelHttpError, panelRequest, setPanelUser } from './http'
 import { clearForwardDrafts } from './forwarding'
+import { useArchiveSearch } from './useArchiveSearch'
 import { panelLoginTarget, panelTabs } from './routes'
 import type { ErrorsPage, PanelPageData, PanelUser } from './types'
 
@@ -54,9 +55,40 @@ const main = ref<HTMLElement>()
 const menu = ref<HTMLDetailsElement>()
 const lifetime = new AbortController()
 let currentRequest: AbortController | undefined
+let validatingRequest: AbortController | undefined
 let sessionCheck: AbortController | undefined
 let checkAfterLoad = false
 let expiryTimer: ReturnType<typeof setTimeout> | undefined
+const displayedPath = ref('')
+const archiveSearch = useArchiveSearch(router, () => {
+    const recheck = !!currentRequest && (checkAfterLoad || validatingRequest === currentRequest)
+    currentRequest?.abort()
+    currentRequest = undefined
+    changingQuery.value = false
+    tabRefreshFailed.value = false
+    if (listRefresh.value) displayedPath.value = ''
+    listRefresh.value = undefined
+    if (recheck) {
+        checkAfterLoad = true
+        void checkSession()
+    }
+}, () => {
+    if ((!changingQuery.value && displayedPath.value !== path.value) || tabRefreshFailed.value || listRefresh.value === 'failed') {
+        void load('retry', true)
+    }
+})
+const adminArchive = computed(() => archiveSearch.onArchiveRoute && page.value?.screen === 'archive' && page.value.user.is_admin)
+const archiveSearchStatus = computed(() => {
+    const current = page.value
+    if (!adminArchive.value || current?.screen !== 'archive') return
+    if (archiveSearch.short) return 'short'
+    if (archiveSearch.dirty) return 'loading'
+    const differentFilter = (current.recipient || '') !== archiveSearch.recipient
+        || (!archiveSearch.recipient && (current.listQuery.search || '') !== archiveSearch.prefix)
+    if ((differentFilter && displayedPath.value !== path.value) || (archiveSearch.edited && changingQuery.value)) {
+        return tabRefreshFailed.value ? 'failed' : 'loading'
+    }
+})
 
 const active = computed(() => {
     const screen = page.value
@@ -80,6 +112,8 @@ function title(data: PanelPageData) {
 }
 
 function resetAccount() {
+    archiveSearch.restore()
+    checkAfterLoad = false
     clearTimeout(expiryTimer)
     tabCache.clear()
     restoredTab.value = false
@@ -135,6 +169,7 @@ async function contentReady(focus = true) {
 }
 
 function applyResponse(data: PanelPageData) {
+    displayedPath.value = path.value
     correctionHeight.value = undefined
     if (data.user?.is_admin && panelTabs.includes(path.value) && !(data.screen === 'mailboxes' && data.credentials)) {
         tabCache.set(path.value, { data, fetchedAt: Date.now() })
@@ -167,7 +202,8 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
     currentRequest?.abort()
     const cached = mode !== 'reload' && !checkAfterLoad ? tabCache.get(path.value) : undefined
     if (!sameSection || cached) correctionHeight.value = undefined
-    const previous = (sameSection || (mode === 'retry' && tabRefreshFailed.value)) && !checkAfterLoad ? page.value : null
+    const retainSearchField = adminArchive.value && archiveSearch.edited
+    const previous = (sameSection || (mode === 'retry' && tabRefreshFailed.value)) && (!checkAfterLoad || retainSearchField) ? page.value : null
     const interactive = mode === 'retry' || navigationTarget === path.value
     navigationTarget = ''
     restoredTab.value = !!cached
@@ -180,6 +216,7 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
     document.title = (page.value ? title(page.value) : 'Панель') + ' · mailmm'
     if (menu.value && !backgroundRefresh.value) menu.value.open = false
     if (cached) {
+        displayedPath.value = path.value
         checkExpiry()
         void contentReady(!sameSection || !!route.hash)
         // The journal polls on its own, and expiry can already have started a list refresh.
@@ -208,6 +245,7 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
         if ('serverTime' in data) syncClock(data.serverTime, refreshStartedAt)
         while (checkAfterLoad) {
             checkAfterLoad = false
+            validatingRequest = request
             const session = await panelRequest<{ user: PanelUser | null }>('/admin/session', { signal: request.signal })
             if (request.signal.aborted) return
             if (session.user?.id !== data.user?.id || session.user?.is_admin !== data.user?.is_admin) {
@@ -231,7 +269,8 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
     } catch (cause) {
         if (request.signal.aborted) return
         correctionHeight.value = undefined
-        if ((cached || previous) && (!(cause instanceof PanelHttpError) || cause.status >= 500 || cause.status === 429)) {
+        if ((cached || previous) && (!(cause instanceof PanelHttpError) || cause.status >= 500 || cause.status === 429
+            || (retainSearchField && cause.status === 422))) {
             tabRefreshFailed.value = true
             if (checkAfterLoad) {
                 checkAfterLoad = false
@@ -254,6 +293,7 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
         }
         await contentReady()
     } finally {
+        if (validatingRequest === request) validatingRequest = undefined
         if (currentRequest === request && !tabRefreshFailed.value) changingQuery.value = false
     }
 }
@@ -273,6 +313,11 @@ function goToLastPage(data: PanelPageData) {
 
 async function refreshList() {
     const screen = page.value?.screen
+    if (adminArchive.value && archiveSearch.dirty) {
+        // Re-read the totals if the administrator returns to this list after an expiry.
+        displayedPath.value = ''
+        return
+    }
     if (changingQuery.value || (screen !== 'archive' && screen !== 'temporary-mailboxes') || listRefresh.value === 'loading') return
     listRefresh.value = 'loading'
     tabRefreshFailed.value = false
@@ -366,6 +411,7 @@ async function checkSession() {
     try {
         const result = await panelRequest<{ user: PanelUser | null }>('/admin/session', { signal: request.signal })
         if (request.signal.aborted) return
+        if (!currentRequest && page.value) checkAfterLoad = false
         if (result.user?.id === user.value?.id && result.user?.is_admin === user.value?.is_admin) {
             if (ownerMailbox.value) void refreshFolder()
             else if (listRefresh.value === 'failed') void refreshList()
@@ -494,9 +540,10 @@ function openReceipt(url: string) {
 
 watch(path, (next, previous) => {
     if (!route.meta.panel) return
+    if (adminArchive.value && archiveSearch.dirty) return
     if (next !== receiptTarget) mailboxFormKey.value++
     receiptTarget = ''
-    void load('navigate', previous?.split('?')[0] === route.path)
+    void load('navigate', previous?.split('?')[0] === route.path || adminArchive.value)
 }, { immediate: true })
 watch(() => route.hash, hash => {
     if (page.value && (!changingQuery.value || backgroundRefresh.value)) void contentReady(!!hash)
@@ -541,7 +588,7 @@ onBeforeUnmount(() => {
         </template>
         <main id="content" ref="main" :class="[user ? 'page' : 'login-wrap', { 'restored-tab': restoredTab }]" tabindex="-1"
             :style="correctionHeight ? { minHeight: correctionHeight + 'px' } : undefined"
-            :inert="changingQuery && !backgroundRefresh && !tabRefreshFailed" :aria-busy="(changingQuery && !tabRefreshFailed) || undefined" @submit.capture="invalidateOnSubmit">
+            :inert="changingQuery && !archiveSearchStatus && !backgroundRefresh && !tabRefreshFailed" :aria-busy="(changingQuery && !tabRefreshFailed) || undefined" @submit.capture="invalidateOnSubmit">
             <div v-if="error" class="card form-card" role="alert">
                 <p>{{ error }}</p>
                 <button class="button secondary" :aria-disabled="actions.blocked(path) || undefined" @click="actions.run(path, 1000, () => load('retry'))">Повторить</button>
@@ -550,8 +597,9 @@ onBeforeUnmount(() => {
             <Login v-else-if="page?.screen === 'login'" :page="page" @authenticated="authenticated" />
             <Dashboard v-else-if="page?.screen === 'dashboard'" :page="page" />
             <Errors v-else-if="page?.screen === 'errors'" :page="page" :refresh-failed="errorRefreshFailed" />
-            <Archive v-else-if="page?.screen === 'archive'" :page="page" :refresh="listRefresh" @retry="refreshList"
-                @rule-updated="page = { ...page, forwarding: $event }" />
+            <Archive v-else-if="page?.screen === 'archive'" :page="page" :refresh="listRefresh"
+                :search-value="archiveSearch.value" :search-status="archiveSearchStatus" @search-input="archiveSearch.edit" @search="archiveSearch.submit"
+                @retry="refreshList" @rule-updated="page = { ...page, forwarding: $event }" />
             <Message v-else-if="page?.screen === 'message'" :page="page" :refresh-folder="refreshFolder" />
             <Mailboxes v-else-if="page?.screen === 'mailboxes'" :key="mailboxFormKey" :page="page" :awaiting-page="changingQuery" @navigate="openReceipt"
                 @credentials-issued="page = { ...page, credentials: $event }" />
@@ -559,7 +607,7 @@ onBeforeUnmount(() => {
                 @refresh="changingQuery && tabRefreshFailed ? load('retry') : refreshList()" />
             <Settings v-else-if="page?.screen === 'settings'" :page="page" @domains-updated="page = { ...page, domains: $event }" />
             <p v-else role="status">Загрузка…</p>
-            <p v-if="tabRefreshFailed" class="notice" role="status">
+            <p v-if="tabRefreshFailed && !archiveSearchStatus" class="notice" role="status">
                 Не удалось обновить данные. Показана сохранённая версия.
                 <button class="button secondary" @click="load('retry')">Повторить</button>
             </p>

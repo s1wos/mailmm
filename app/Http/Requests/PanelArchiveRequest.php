@@ -10,6 +10,8 @@ class PanelArchiveRequest extends FormRequest
     {
         return $this->wantsJson() ? [
             'recipient' => ['nullable', 'string', 'max:254'],
+            'search' => $this->user()->is_admin && ! $this->filled('recipient')
+                ? ['nullable', 'string', 'between:3,254', 'not_regex:/\x00/'] : ['exclude'],
             'folder' => ['nullable', 'in:inbox,trash'],
             'q' => ['nullable', 'string', 'max:200', 'not_regex:/\x00/'],
             'cursor' => ['nullable', 'string', 'max:2048'],

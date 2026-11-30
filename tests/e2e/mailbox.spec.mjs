@@ -1197,6 +1197,77 @@ test('the panel navigation stays in place while switching sections with differen
     expect(await navigation.boundingBox()).toEqual(initial)
 })
 
+test('administrator archive searches while typing and keeps focus when replies arrive out of order', async ({ page, stack }) => {
+    stack.sql(`INSERT INTO messages (recipient, "from", subject, received_at) VALUES
+        ('team@example.test', 'sender@example.test', 'Archive report', now()),
+        ('archive-team@example.test', 'sender@example.test', 'Monthly report', now()),
+        ('team@example.test', 'sender@example.test', 'Arcade archive', now())`)
+    await page.clock.install()
+    await login(page, stack.url, stack.admin)
+    await page.getByRole('link', { name: 'Архив писем', exact: true }).first().click()
+    const search = page.getByLabel('Поиск по теме или получателю')
+    const letters = page.locator('.mail-row')
+    await expect(letters).toHaveCount(3)
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2000))
+
+    const requests = []
+    const release = Promise.withResolvers()
+    const released = Promise.withResolvers()
+    await page.route('**/admin/archive*', async route => {
+        const term = new URL(route.request().url()).searchParams.get('search')
+        requests.push(term)
+        if (term !== 'ARC') return route.continue()
+        const response = await route.fetch()
+        await release.promise
+        try {
+            await route.fulfill({ response })
+        } finally {
+            released.resolve()
+        }
+    })
+    try {
+        await search.fill('AR')
+        await expect(page.getByText('Введите хотя бы 3 символа')).toBeVisible()
+        await page.clock.runFor(500)
+        expect(requests).toEqual([])
+        await expect(letters).toHaveCount(0)
+
+        await search.pressSequentially('C')
+        await page.clock.runFor(400)
+        await expect.poll(() => requests).toEqual(['ARC'])
+        await expect(search).toBeFocused()
+        await page.keyboard.type('H')
+        await page.clock.runFor(250)
+        await page.keyboard.type('I')
+        await expect(search).toHaveValue('ARCHI')
+        await page.clock.runFor(399)
+        expect(requests).toEqual(['ARC'])
+        await page.clock.runFor(1)
+        await expect(page).toHaveURL(url => url.searchParams.get('search') === 'ARCHI')
+        await expect(letters).toHaveCount(2)
+        release.resolve()
+        await released.promise
+        await expect(letters).toHaveCount(2)
+        await expect(page.getByText('Archive report', { exact: true })).toBeVisible()
+        await expect(page.getByText('Monthly report', { exact: true })).toBeVisible()
+        await expect(search).toBeFocused()
+        await expect(search).toHaveValue('ARCHI')
+
+        await search.fill('  ARCHI  ')
+        await search.press('Enter')
+        await page.clock.runFor(500)
+        expect(requests).toEqual(['ARC', 'ARCHI'])
+        await search.fill('missing')
+        await search.fill('')
+        await expect(page).toHaveURL(stack.url + '/admin/archive')
+        await expect(letters).toHaveCount(3)
+        await page.clock.runFor(500)
+        expect(requests).not.toContain('missing')
+    } finally {
+        release.resolve()
+    }
+})
+
 test('the filtered archive keeps its place when paging and returning from a letter', async ({ page, stack }) => {
     const recipient = 'reader-' + 'r'.repeat(55) + '@scroll.test'
     const sender = 'sender-' + 's'.repeat(55) + '@scroll.test'
@@ -1206,22 +1277,24 @@ test('the filtered archive keeps its place when paging and returning from a lett
     await login(page, stack.url, stack.admin)
     await page.setViewportSize({ width: 320, height: 640 })
     await page.goto(stack.url + '/admin/archive?recipient=' + recipient)
-    const search = page.getByLabel('Поиск по получателю')
+    const search = page.getByLabel('Поиск по теме или получателю')
     await expect(search).toHaveValue(recipient)
     const field = await search.boundingBox()
     const row = await page.locator('.search-row').boundingBox()
     expect(Math.abs(field.width - row.width)).toBeLessThanOrEqual(1)
     await search.focus()
-    for (const action of [page.getByRole('button', { name: 'Найти' }), page.getByRole('link', { name: 'Сбросить' })]) {
-        await page.keyboard.press('Tab')
-        await expect(action).toBeFocused()
-        await expect(action).toBeInViewport({ ratio: 1 })
-    }
+    await expect(page.getByRole('button', { name: 'Найти', exact: true })).toHaveCount(0)
+    const reset = page.getByText('Сбросить', { exact: true })
+    await page.keyboard.press('Tab')
+    await expect(reset).toBeFocused()
+    await expect(reset).toBeInViewport({ ratio: 1 })
     const first = page.locator('.mail-row').first()
     for (const address of [sender, recipient]) {
         const cell = first.getByText(address, { exact: true })
         expect(await cell.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     }
+    await search.fill('reader-')
+    await expect(page).toHaveURL(url => url.searchParams.get('search') === 'reader-' && !url.searchParams.has('recipient'))
     await page.setViewportSize({ width: 850, height: 480 })
     const pager = page.getByRole('navigation', { name: 'Страницы писем' })
     const next = pager.getByRole('link', { name: 'Вперёд' })
@@ -1233,6 +1306,7 @@ test('the filtered archive keeps its place when paging and returning from a lett
     await next.click()
     await expect(pager).toContainText('Страница 2')
     await expect(next).toBeInViewport()
+    const resultsUrl = page.url()
 
     const letter = page.locator('.mail-row').nth(19)
     const subject = await letter.locator('strong').textContent()
@@ -1244,6 +1318,7 @@ test('the filtered archive keeps its place when paging and returning from a lett
         await expect(page.getByRole('heading', { name: subject, exact: true })).toBeVisible()
         if (method === 'link') await page.getByRole('link', { name: 'К списку писем' }).click()
         else await page.goBack()
+        await expect(page).toHaveURL(resultsUrl)
         await expect(pager).toContainText('Страница 2')
         await expect.poll(scrollY).toBe(position)
         await expect(letter).toBeInViewport()
@@ -1270,7 +1345,8 @@ test('the temporary mailboxes tab shows guest details and replaces a closed addr
         await expect(row.locator('time').last()).toHaveAttribute('datetime', mailbox.expires_at)
         await expect(row.locator('dl > div').filter({ hasText: 'Писем' }).locator('dd')).toHaveText('1')
         await row.getByRole('link').click()
-        await expect(page.getByLabel('Поиск по получателю')).toHaveValue(mailbox.email)
+        await expect(page).toHaveURL(url => url.searchParams.get('recipient') === mailbox.email)
+        await expect(page.getByLabel('Поиск по теме или получателю')).toHaveValue(mailbox.email)
         await expect(page.getByText(subject, { exact: true })).toBeVisible()
         await temporaryTab.click()
         await expect(row).toBeVisible()
@@ -1951,9 +2027,8 @@ test('Postfix delivers a receive-only domain over verified STARTTLS to the admin
     ].join('\r\n')
     await deliver(tlsSmtp, recipient, { raw })
     await page.getByRole('link', { name: 'Архив писем', exact: true }).click()
-    await page.getByLabel('Поиск по получателю').fill(recipient)
-    await page.getByRole('button', { name: 'Найти' }).click()
-    await expect(page).toHaveURL(/recipient=/)
+    await page.getByLabel('Поиск по теме или получателю').fill(recipient)
+    await expect(page).toHaveURL(url => url.searchParams.get('search') === recipient)
     const letter = page.getByRole('link', { name: new RegExp(subject) })
     await expect(async () => {
         await page.reload()

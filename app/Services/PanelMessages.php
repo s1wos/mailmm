@@ -34,13 +34,28 @@ final class PanelMessages
     public static function matchingSenderOrSubject(Builder $query, string $search): Builder
     {
         $operator = $query->getConnection()->getDriverName() === 'pgsql' ? 'ILIKE' : 'LIKE';
-        $pattern = '%'.strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+        $pattern = '%'.self::escapeLike($search).'%';
 
         return $query->where(function (Builder $matches) use ($operator, $pattern) {
             foreach (['subject', 'from_name', 'from'] as $column) {
                 $matches->orWhereRaw("\"$column\" $operator ? ESCAPE '!'", [$pattern]);
             }
         });
+    }
+
+    public static function matchingArchivePrefix(Builder $query, string $prefix): Builder
+    {
+        $pattern = self::escapeLike($prefix).'%';
+
+        // The expressions match the PostgreSQL prefix indexes, including the limit on long subjects.
+        return $query->where(fn (Builder $matches) => $matches
+            ->whereRaw("lower(substr(subject, 1, 254)) LIKE lower(?) ESCAPE '!'", [$pattern])
+            ->orWhereRaw("lower(recipient) LIKE lower(?) ESCAPE '!'", [$pattern]));
+    }
+
+    private static function escapeLike(string $value): string
+    {
+        return strtr($value, ['!' => '!!', '%' => '!%', '_' => '!_']);
     }
 
     public static function folderState(?User $user, ?int $messageId = null): array

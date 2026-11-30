@@ -38,7 +38,8 @@ test('a filtered archive keeps the recipient and cursor when opening a letter an
     assert.match(html, /Без темы/)
     assert.match(html, /Отправитель не указан/)
     assert.match(html, /19\.11\.2026, 23:59/)
-    assert.match(html, /name="recipient"/)
+    assert.match(html, /Поиск по теме или получателю/)
+    assert.match(html, /name="search"/)
     assert.doesNotMatch(html, /Тема или отправитель/)
 })
 
@@ -51,7 +52,7 @@ test('the mailbox owner sees their own inbox without the administrator search or
     assert.match(html, /owner@example\.test/)
     assert.match(html, /Тема или отправитель/)
     assert.match(html, /name="q"/)
-    assert.doesNotMatch(html, /Поиск по получателю|recipient-cell/)
+    assert.doesNotMatch(html, /Поиск по теме или получателю|recipient-cell/)
 })
 
 test('refreshing the same owner inbox preserves an unsubmitted search', async () => {

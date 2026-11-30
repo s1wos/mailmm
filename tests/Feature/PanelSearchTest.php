@@ -171,4 +171,75 @@ class PanelSearchTest extends TestCase
             $this->getJson('/admin?q='.rawurlencode($term))->assertOk()->assertJsonPath('messages.data.0.id', $letter->id);
         }
     }
+
+    public function test_admin_archive_matches_only_literal_prefixes_of_subject_or_recipient_across_mailboxes(): void
+    {
+        $subject = $this->letter(['subject' => 'Sale!_% today']);
+        $other = User::factory()->create();
+        $otherBox = $other->mailbox()->create(['email' => $other->email]);
+        $recipient = $this->letter(['recipient' => 'sale!_%@example.org'], $otherBox);
+        $both = $this->letter(['recipient' => 'sale!_%2@example.org', 'subject' => 'SALE!_%']);
+        $this->letter(['subject' => 'Re: Sale!_%', 'from' => 'sale!_%@example.org']);
+        $this->letter(['subject' => 'Sale!X%']);
+        $this->letter(['subject' => 'Sale!_X']);
+        $this->letter(['subject' => 'Sale!_%', 'is_pending' => true]);
+        $this->letter(['recipient' => 'sale!_%@expired.test', 'received_at' => now()->subDays(Message::RETENTION_DAYS)]);
+
+        config(['mailbox.search_enabled' => false]);
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $results = $this->getJson('/admin/archive?search='.rawurlencode('  sALE!_%  ').'&q=other')->assertOk()
+            ->assertJsonPath('listQuery.search', 'sALE!_%')->assertJsonMissingPath('listQuery.q')
+            ->assertJsonPath('messages.total', 3);
+        self::assertEqualsCanonicalizing([$subject->id, $recipient->id, $both->id], array_column($results->json('messages.data'), 'id'));
+    }
+
+    public function test_admin_archive_prefix_validation_and_exact_recipient_precedence(): void
+    {
+        $longPrefix = str_repeat('ё', 254);
+        $exact = $this->letter(['recipient' => 'abc@example.org', 'subject' => $longPrefix.' декабрь']);
+        $this->letter(['recipient' => 'abcd@example.org', 'subject' => 'abc@example.org']);
+        $this->getJson('/admin?search[]=ignored')->assertOk()->assertJsonPath('messages.total', 2)->assertJsonMissingPath('listQuery.search');
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        foreach (['search=a', 'search='.rawurlencode('Сч'), 'search[]=bad', 'search='.str_repeat('a', 255)] as $invalid) {
+            $this->getJson('/admin/archive?'.$invalid)->assertUnprocessable()->assertJsonValidationErrors('search');
+        }
+        $this->getJson('/admin/archive?search='.rawurlencode($longPrefix))->assertOk()
+            ->assertJsonPath('messages.total', 1)->assertJsonPath('messages.data.0.id', $exact->id);
+        $this->getJson('/admin/archive?search=%20%20')->assertOk()->assertJsonPath('messages.total', 2)->assertJsonMissingPath('listQuery.search');
+        $this->getJson('/admin/archive?recipient=abc%40example.org&search=x')->assertOk()->assertJsonPath('messages.total', 1)
+            ->assertJsonPath('messages.data.0.id', $exact->id)->assertJsonPath('listQuery.recipient', 'abc@example.org')
+            ->assertJsonMissingPath('listQuery.search');
+        $this->getJson("/admin/messages/{$exact->id}?recipient=abc%40example.org&search=abcd")->assertOk()
+            ->assertJsonPath('backUrl', '/admin/archive?recipient=abc%40example.org');
+    }
+
+    public function test_admin_archive_prefix_cursors_and_message_return_links_preserve_the_applied_search(): void
+    {
+        $oldest = $this->letter(['subject' => 'Invoices', 'received_at' => now()->subDay()]);
+        for ($i = 0; $i < 25; $i++) {
+            $this->letter(['subject' => 'Invoice']);
+        }
+        $this->letter(['subject' => 'Receipt', 'recipient' => 'inv@example.org']);
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $next = $this->getJson('/admin/archive?search=Invoice')->assertJsonPath('messages.total', 26)->json('messages.next_page_url');
+        $second = $this->getJson($next)->assertOk()->assertJsonCount(1, 'messages.data')->assertJsonPath('messages.data.0.id', $oldest->id)
+            ->assertJsonPath('listQuery.page', 2)->assertJsonPath('listQuery.search', 'Invoice');
+        $link = route('panel.message', ['message' => $oldest->id] + $second->json('listQuery'), false);
+        $this->getJson($link)->assertJsonPath('backUrl', $next);
+        $this->getJson(str_replace('search=Invoice', 'search=Receipt', $next))->assertJsonPath('messages.current_page', 1)
+            ->assertJsonPath('messages.total', 1)->assertJsonMissingPath('listQuery.cursor');
+        $this->getJson(str_replace('search=Invoice', 'recipient=Invoice', $next))->assertJsonPath('messages.current_page', 1)
+            ->assertJsonPath('messages.total', 0)->assertJsonMissingPath('listQuery.cursor');
+    }
+
+    public function test_admin_archive_postgres_matches_cyrillic_case_in_both_prefixes(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('PostgreSQL lower() uses the database locale for Cyrillic.');
+        }
+        $this->letter(['subject' => 'Отчёт готов']);
+        $this->letter(['recipient' => 'отчёты@example.org']);
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $this->getJson('/admin/archive?search='.rawurlencode('ОТЧЁ'))->assertOk()->assertJsonPath('messages.total', 2);
+    }
 }

@@ -59,7 +59,9 @@ async function openPanel(t: TestContext, path: string) {
         return response.promise
     })
 
-    const { html, unmount } = mountSsrComponent(PanelPage, {}, createPinia(), router)
+    const { html, unmount, state } = mountSsrComponent<{
+        archiveSearch: { edit: (text: string) => void, submit: () => void }
+    }>(PanelPage, {}, createPinia(), router)
     t.after(() => {
         unmount()
         Reflect.deleteProperty(globalThis, 'window')
@@ -72,8 +74,184 @@ async function openPanel(t: TestContext, path: string) {
         requests.splice(index, 1)[0].respond(Response.json(page, { status }))
         await flush()
     }
-    return { router, html, respond, requests, dispatch: (event: Event) => events.dispatchEvent(event) }
+    return { router, html, respond, requests, search: state.archiveSearch, dispatch: (event: Event) => events.dispatchEvent(event) }
 }
+
+test('admin archive debounces code points, trims the query, and drops old paging after an exact recipient edit', async t => {
+    const exact = '/admin?recipient=old@example.test&page=2&cursor=second'
+    const panel = await openPanel(t, exact)
+    await panel.respond(exact, { ...archive(admin), recipient: 'old@example.test', listQuery: { recipient: 'old@example.test', page: 2 } })
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    panel.search.edit('\u200b🐾р\u200b')
+    t.mock.timers.tick(500)
+    assert.match(await panel.html(), /Введите хотя бы 3 символа/)
+    assert.doesNotMatch(await panel.html(), /class="count"|Писем пока нет/)
+    assert.deepEqual(panel.requests, [])
+
+    panel.search.edit('🐾ре')
+    t.mock.timers.tick(300)
+    panel.search.edit('  отчёт ')
+    t.mock.timers.tick(399)
+    panel.search.edit('  отчёт \u200b')
+    t.mock.timers.tick(399)
+    await flush()
+    assert.deepEqual(panel.requests, [])
+    t.mock.timers.tick(1)
+    await flush()
+    const prefix = archivePath + '?search=' + encodeURIComponent('отчёт')
+    assert.deepEqual(panel.requests.map(r => r.path), [prefix])
+    panel.search.edit('отчёт  ')
+    panel.search.submit()
+    await flush()
+    await panel.respond(prefix, { ...archive(admin), listQuery: { search: 'отчёт' } })
+    assert.match(await panel.html(), /Писем по этому запросу нет/)
+    t.mock.timers.tick(400)
+    await flush()
+    assert.deepEqual(panel.requests, [])
+})
+
+test('a bookmarked search with invisible padding renders the normalized server results', async t => {
+    const path = archivePath + '?search=report%E2%80%8B'
+    const panel = await openPanel(t, path)
+    await panel.respond(path, { ...archive(admin), listQuery: { search: 'report' } })
+    assert.match(await panel.html(), /Писем по этому запросу нет/)
+})
+
+test('editing during a search suppresses even a late access error, allows Enter and retries the current failed search', async t => {
+    const panel = await openPanel(t, archivePath)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await panel.respond(archivePath, firstOfTwoPages(later))
+    panel.search.edit('old')
+    panel.search.submit()
+    await flush()
+    assert.doesNotMatch(await panel.html(), /<main[^>]* inert|Letter 26|class="count"/)
+    panel.search.edit('new')
+    await panel.respond(archivePath + '?search=old', {}, 403)
+    assert.deepEqual(panel.requests, [])
+    assert.doesNotMatch(await panel.html(), /У вас нет доступа|Повторить|Letter 26|class="count"/)
+    panel.search.submit()
+    panel.search.submit()
+    t.mock.timers.tick(400)
+    await flush()
+    const current = archivePath + '?search=new'
+    assert.deepEqual(panel.requests.map(r => r.path), [current])
+    await panel.respond(current, {}, 503)
+    assert.match(await panel.html(), /Повторить/)
+    assert.doesNotMatch(await panel.html(), /Letter 26|class="count"|Писем по этому запросу нет/)
+    panel.search.submit()
+    await flush()
+    await panel.respond(current, { ...archive(admin), listQuery: { search: 'new' } })
+    assert.match(await panel.html(), /Писем по этому запросу нет/)
+})
+
+test('clearing immediately restores the first archive page and ignores the previous response', async t => {
+    const page2 = archivePath + '?search=old&page=2&cursor=second'
+    const panel = await openPanel(t, page2)
+    await panel.respond(page2, { ...archive(admin), listQuery: { search: 'old', page: 2, cursor: 'second' } })
+    panel.search.edit('pending')
+    panel.search.submit()
+    await flush()
+    panel.search.edit('')
+    await flush()
+    await panel.respond(archivePath, archive(admin))
+    await panel.respond(archivePath + '?search=pending', firstOfTwoPages(later))
+    assert.equal(panel.router.currentRoute.value.fullPath, archivePath)
+    assert.match(await panel.html(), /Писем пока нет/)
+    assert.doesNotMatch(await panel.html(), /Letter 26/)
+})
+
+test('going back cancels a draft even when the history navigation is still pending', async t => {
+    const panel = await openPanel(t, '/admin/mailboxes')
+    await panel.respond('/admin/mailboxes', { ...issued, credentials: null })
+    await panel.router.push(archivePath)
+    await panel.respond(archivePath, archive(admin))
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const navigation = Promise.withResolvers<void>()
+    panel.router.beforeResolve(to => to.path === '/admin/mailboxes' ? navigation.promise : true)
+    panel.search.edit('pending')
+    panel.router.back()
+    await flush()
+    t.mock.timers.tick(400)
+    await flush()
+    navigation.resolve()
+    await flush()
+    assert.equal(panel.router.currentRoute.value.path, '/admin/mailboxes')
+    assert.deepEqual(panel.requests, [])
+})
+
+for (const original of ['', 'original']) {
+    test('restoring ' + (original || 'an empty field') + ' supersedes a search still in a route guard', async t => {
+        const url = archivePath + (original ? '?search=original' : '')
+        const panel = await openPanel(t, url)
+        await panel.respond(url, { ...archive(admin), listQuery: original ? { search: original } : {} })
+        const navigation = Promise.withResolvers<void>()
+        panel.router.beforeResolve(to => to.query.search === 'delayed' ? navigation.promise : true)
+        panel.search.edit('delayed')
+        panel.search.submit()
+        await flush()
+        panel.search.edit(original)
+        if (original) panel.search.submit()
+        await flush()
+        navigation.resolve()
+        await flush()
+        assert.equal(panel.router.currentRoute.value.fullPath, url)
+        assert.match(await panel.html(), /class="count">0</)
+        assert.deepEqual(panel.requests, [])
+    })
+}
+
+for (const stage of ['list', 'session']) {
+    test('shortening an admin search still verifies the account after focus during the ' + stage + ' read', async t => {
+        const panel = await openPanel(t, archivePath)
+        await panel.respond(archivePath, archive(admin))
+        panel.search.edit('started')
+        panel.search.submit()
+        await flush()
+        panel.dispatch(new Event('focus'))
+        if (stage === 'session') {
+            await panel.respond(archivePath + '?search=started', { ...archive(admin), listQuery: { search: 'started' } })
+        }
+        panel.search.edit('x')
+        if (stage === 'session') await panel.respond('/admin/session', { user: admin })
+        await panel.respond('/admin/session', { user: owner })
+        assert.equal(panel.router.currentRoute.value.path, '/admin')
+        await panel.respond('/admin', archive(owner))
+        assert.doesNotMatch(await panel.html(), /Архив писем/)
+    })
+}
+
+for (const alreadyRefreshing of [false, true]) {
+    test('clearing a draft updates the expired archive count when its refresh was ' + (alreadyRefreshing ? 'interrupted' : 'deferred'), async t => {
+        const panel = await openPanel(t, archivePath)
+        t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse(beforeExpiry) })
+        await panel.respond(archivePath, { ...archive(admin), serverTime: beforeExpiry, nextExpiryAt: expiry,
+            messages: { ...emptyList, total: 1, data: pageOfLetters(1, expiry) } })
+        if (alreadyRefreshing) t.mock.timers.tick(60_000)
+        panel.search.edit('x')
+        if (alreadyRefreshing) await panel.respond(archivePath, {}, 503)
+        else t.mock.timers.tick(60_000)
+        assert.deepEqual(panel.requests, [])
+        panel.search.edit('')
+        await panel.respond(archivePath, { ...archive(admin), serverTime: expiry, nextExpiryAt: null })
+        assert.match(await panel.html(), /class="count">0</)
+    })
+}
+
+test('returning to the original search hides its old empty state until the new read completes', async t => {
+    const original = archivePath + '?search=original'
+    const panel = await openPanel(t, original)
+    await panel.respond(original, { ...archive(admin), listQuery: { search: 'original' } })
+    panel.search.edit('second')
+    panel.search.submit()
+    await flush()
+    panel.search.edit('original')
+    panel.search.submit()
+    await flush()
+    assert.equal(panel.router.currentRoute.value.fullPath, original)
+    assert.doesNotMatch(await panel.html(), /class="count"|Писем по этому запросу нет/)
+    await panel.respond(original, { ...archive(admin), listQuery: { search: 'original' } })
+    assert.match(await panel.html(), /Писем по этому запросу нет/)
+})
 
 test('reconnecting an owner panel re-reads the selected folder and its count', async t => {
     const path = '/admin?folder=trash'

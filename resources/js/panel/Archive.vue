@@ -11,27 +11,46 @@ import { formatCount } from './format'
 import type { ArchivePage, ForwardingRule } from './types'
 import { usePanelForm } from './usePanelForm'
 
-const props = defineProps<{ page: ArchivePage, refresh?: 'loading' | 'failed' }>()
-defineEmits<{ retry: [], ruleUpdated: [rule: ForwardingRule] }>()
+const props = defineProps<{
+    page: ArchivePage
+    refresh?: 'loading' | 'failed'
+    searchValue?: string
+    searchStatus?: 'short' | 'loading' | 'failed'
+}>()
+const emit = defineEmits<{ retry: [], ruleUpdated: [rule: ForwardingRule], searchInput: [text: string], search: [] }>()
 const router = useRouter()
 const passwordForm = usePanelForm()
 const listPath = computed(() => props.page.user.is_admin ? '/admin/archive' : '/admin')
-const filterName = computed(() => props.page.user.is_admin ? 'recipient' : 'q')
-const activeFilter = computed(() => props.page[filterName.value] || '')
+const filterName = computed(() => props.page.user.is_admin ? 'search' : 'q')
+const activeFilter = computed(() => props.page.user.is_admin ? props.page.recipient || String(props.page.listQuery.search ?? '') : props.page.q || '')
 const filter = ref(activeFilter.value)
 watch([activeFilter, () => props.page.folder], () => { filter.value = activeFilter.value })
+const searchInput = ref<HTMLInputElement>()
+const field = computed({
+    get: () => props.page.user.is_admin ? props.searchValue ?? activeFilter.value : filter.value,
+    set(text: string) {
+        if (props.page.user.is_admin) emit('searchInput', text)
+        else filter.value = text
+    },
+})
 const trash = computed(() => props.page.folder === 'trash')
 const emptyState = computed(() => {
     if (trash.value) return { label: 'Корзина пуста', hint: '' }
     if (!activeFilter.value) return { label: 'Писем пока нет', hint: 'Здесь появится входящая почта.' }
-    return props.page.user.is_admin
+    return props.page.user.is_admin && props.page.recipient
         ? { label: 'Для этого адреса писем пока нет', hint: 'Проверьте адрес получателя или сбросьте поиск.' }
         : { label: 'Писем по этому запросу нет', hint: 'Измените запрос или сбросьте поиск.' }
 })
 
 function search() {
+    if (props.page.user.is_admin) return emit('search')
     filter.value = filter.value.trim()
-    return router.push({ path: listPath.value, query: filter.value ? { [filterName.value]: filter.value } : {} })
+    return router.push({ path: listPath.value, query: filter.value ? { q: filter.value } : {} })
+}
+
+function clearSearch() {
+    field.value = ''
+    searchInput.value?.focus()
 }
 </script>
 
@@ -48,38 +67,40 @@ function search() {
     <ForwardingRuleForm v-if="!page.user.is_admin && page.forwarding" :key="page.user.id" :rule="page.forwarding"
         :server-time="page.serverTime" @updated="$emit('ruleUpdated', $event)" @refresh="$emit('retry')" />
     <form v-if="page.user.is_admin || (page.searchEnabled && !trash)" class="card search-form" method="get" :action="listPath" @submit.prevent="search">
-        <label :for="filterName">{{ page.user.is_admin ? 'Поиск по получателю' : 'Тема или отправитель' }}</label>
+        <label :for="filterName">{{ page.user.is_admin ? 'Поиск по теме или получателю' : 'Тема или отправитель' }}</label>
         <div class="search-row">
             <span class="input-icon">
                 <PanelIcon name="search" />
-                <input :id="filterName" v-model="filter" type="search" :name="filterName"
-                    :placeholder="page.user.is_admin ? 'Адрес целиком' : 'Тема, имя или email'" :maxlength="page.user.is_admin ? 254 : 200">
+                <input :id="filterName" ref="searchInput" v-model="field" type="search" :name="filterName"
+                    :placeholder="page.user.is_admin ? 'Начало темы или адреса' : 'Тема, имя или email'" :maxlength="page.user.is_admin ? 254 : 200">
             </span>
-            <button class="button primary" type="submit">Найти</button>
-            <RouterLink v-if="activeFilter" class="text-action" :to="listPath">Сбросить</RouterLink>
+            <button v-if="!page.user.is_admin" class="button primary" type="submit">Найти</button>
+            <button v-if="page.user.is_admin && field" class="button secondary" type="button" @click="clearSearch">Сбросить</button>
+            <RouterLink v-if="!page.user.is_admin && activeFilter" class="text-action" :to="listPath">Сбросить</RouterLink>
         </div>
     </form>
     <section class="card mail-card">
         <div class="card-heading">
             <h2>{{ trash ? 'Корзина' : 'Входящие' }}</h2>
-            <span v-if="!refresh" class="count">{{ formatCount(page.messages.total) }}</span>
+            <span v-if="!searchStatus && !refresh" class="count">{{ formatCount(page.messages.total) }}</span>
             <RouterLink v-if="page.can_manage_trash" class="text-action" :to="trash ? '/admin' : '/admin?folder=trash'">
                 {{ trash ? 'Во входящие' : 'Корзина' }}
             </RouterLink>
         </div>
-        <p v-if="refresh === 'loading'" role="status">Обновляем список писем…</p>
-        <p v-if="refresh === 'failed'" role="status">
+        <p v-if="searchStatus === 'short'" role="status">Введите хотя бы 3 символа</p>
+        <p v-else-if="(searchStatus || refresh) === 'loading'" role="status">Обновляем список писем…</p>
+        <p v-else-if="(searchStatus || refresh) === 'failed'" role="status">
             Не удалось обновить список писем.
-            <button type="button" class="button secondary" @click="$emit('retry')">Повторить</button>
+            <button type="button" class="button secondary" @click="searchStatus ? $emit('search') : $emit('retry')">Повторить</button>
         </p>
         <PanelLetters
-            v-if="!refresh || page.messages.data.length"
+            v-if="!searchStatus && (!refresh || page.messages.data.length)"
             :letters="page.messages.data"
             :is-admin="page.user.is_admin"
             :list-query="page.listQuery"
             :empty-label="emptyState.label"
             :empty-hint="emptyState.hint"
         />
-        <PanelPagination v-if="!refresh" :pages="page.messages" label="Страницы писем" />
+        <PanelPagination v-if="!searchStatus && !refresh" :pages="page.messages" label="Страницы писем" />
     </section>
 </template>
