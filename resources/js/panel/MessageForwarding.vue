@@ -193,7 +193,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .message-forward { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1rem; }
-.stack-form { max-width: 30rem; margin-top: 0; }
+.stack-form { margin-top: 0; }
 .forward-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
 .forward-history { padding: 0; list-style: none; margin-top: 1rem; }
 .forward-history li { display: grid; gap: .2rem; margin-top: .7rem; font-size: .85rem; overflow-wrap: anywhere; }

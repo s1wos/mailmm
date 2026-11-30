@@ -871,6 +871,59 @@ test('WSS stays idle for 65 seconds and catches up after Reverb restarts', async
     }
 })
 
+test('mobile panel cards align with the public site up to the desktop sidebar breakpoint', async ({ page, context, stack }) => {
+    await login(page, stack.url, stack.admin)
+    const reference = await context.newPage()
+    await reference.goto(stack.url)
+    const referenceCard = reference.locator('.mail-section')
+    await expect(referenceCard).toBeVisible()
+
+    function edges(element) {
+        const box = element.getBoundingClientRect()
+        const available = document.body.clientWidth
+        return { left: box.left, right: available - box.right, width: box.width, available }
+    }
+
+    const referenceAt = new Map()
+    for (const width of [320, 390, 600, 601, 640, 641, 780, 781, 850]) {
+        await reference.setViewportSize({ width, height: 1200 })
+        referenceAt.set(width, await referenceCard.evaluate(edges))
+    }
+    for (const [path, selector] of [
+        ['/admin/archive', '.mail-card'], ['/admin/mailboxes', '.management-grid'], ['/admin/settings', '.settings-grid'],
+    ]) {
+        await page.goto(stack.url + path)
+        const content = page.locator(selector)
+        await expect(content).toBeVisible()
+        for (const [width, site] of referenceAt) {
+            await test.step(`${path} at ${width}px`, async () => {
+                await page.setViewportSize({ width, height: 1200 })
+                const panel = await content.evaluate(edges)
+                expect(Math.abs(panel.left - site.left)).toBeLessThanOrEqual(1)
+                expect(Math.abs(panel.right - site.right)).toBeLessThanOrEqual(1)
+                if (width === 390) expect(Math.abs(panel.width - (panel.available - 24))).toBeLessThanOrEqual(1)
+                expect(await page.locator('.page').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+                await expect(page.locator('.sidebar')).toBeHidden()
+                await expect(page.locator('.mobile-menu > summary')).toBeVisible()
+            })
+        }
+    }
+
+    for (const width of [851, 1280]) {
+        await page.setViewportSize({ width, height: 1200 })
+        const sidebar = page.locator('.sidebar')
+        await expect(sidebar.getByRole('link', { name: 'Архив писем' })).toBeVisible()
+        await expect(page.locator('.mobile-menu > summary')).toBeHidden()
+        const rail = await sidebar.boundingBox()
+        const column = await page.locator('.page').boundingBox()
+        const workspace = await page.locator('.workspace').evaluate(el => el.clientWidth)
+        const sidebarWidth = await page.evaluate(() => Math.max(176, document.body.clientWidth * .154))
+        expect(Math.abs(rail.width - sidebarWidth)).toBeLessThanOrEqual(1)
+        expect(Math.abs(column.x - rail.x - rail.width)).toBeLessThanOrEqual(1)
+        expect(Math.abs(column.width - (workspace - sidebarWidth))).toBeLessThanOrEqual(1)
+    }
+})
+
 test('the panel navigation stays in place while switching sections with different heights', async ({ page, stack }) => {
     await page.setViewportSize({ width: 1536, height: 722 })
     await page.goto(stack.url + '/admin')
@@ -907,13 +960,31 @@ test('the panel navigation stays in place while switching sections with differen
 })
 
 test('the filtered archive keeps its place when paging and returning from a letter', async ({ page, stack }) => {
-    const recipient = 'reader@scroll.test'
+    const recipient = 'reader-' + 'r'.repeat(55) + '@scroll.test'
+    const sender = 'sender-' + 's'.repeat(55) + '@scroll.test'
     stack.sql(`INSERT INTO messages (recipient, "from", subject, received_at)
-        SELECT :'recipient', 'sender@scroll.test', 'Письмо ' || n, statement_timestamp()
-        FROM generate_series(1, 60) AS n`, ['-v', 'recipient=' + recipient])
+        SELECT :'recipient', :'sender', 'Письмо ' || n, statement_timestamp()
+        FROM generate_series(1, 60) AS n`, ['-v', 'recipient=' + recipient, '-v', 'sender=' + sender])
     await login(page, stack.url, stack.admin)
-    await page.setViewportSize({ width: 850, height: 480 })
+    await page.setViewportSize({ width: 320, height: 640 })
     await page.goto(stack.url + '/admin/archive?recipient=' + recipient)
+    const search = page.getByLabel('Поиск по получателю')
+    await expect(search).toHaveValue(recipient)
+    const field = await search.boundingBox()
+    const row = await page.locator('.search-row').boundingBox()
+    expect(Math.abs(field.width - row.width)).toBeLessThanOrEqual(1)
+    await search.focus()
+    for (const action of [page.getByRole('button', { name: 'Найти' }), page.getByRole('link', { name: 'Сбросить' })]) {
+        await page.keyboard.press('Tab')
+        await expect(action).toBeFocused()
+        await expect(action).toBeInViewport({ ratio: 1 })
+    }
+    const first = page.locator('.mail-row').first()
+    for (const address of [sender, recipient]) {
+        const cell = first.getByText(address, { exact: true })
+        expect(await cell.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    }
+    await page.setViewportSize({ width: 850, height: 480 })
     const pager = page.getByRole('navigation', { name: 'Страницы писем' })
     const next = pager.getByRole('link', { name: 'Вперёд' })
     const scrollY = () => page.evaluate(() => window.scrollY)
@@ -938,6 +1009,7 @@ test('the filtered archive keeps its place when paging and returning from a lett
         await expect(pager).toContainText('Страница 2')
         await expect.poll(scrollY).toBe(position)
         await expect(letter).toBeInViewport()
+        await expect(page.getByRole('main')).toBeFocused()
     }
 })
 

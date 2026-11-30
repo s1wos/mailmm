@@ -2,7 +2,13 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { expect } from '@playwright/test'
 import { openRealtimeMailbox, test } from './stack.mjs'
 
-test.use({ forwardingEnabled: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
+test.use({
+    forwardingEnabled: true,
+    channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
+    launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] },
+})
+
+const phoneViewports = [[320, 740], [390, 844], [844, 390], [390, 844]]
 
 async function signIn(page, url, email, password) {
     await page.goto(url + '/admin/login')
@@ -12,11 +18,35 @@ async function signIn(page, url, email, password) {
     await expect(page.getByRole('link', { name: 'Открыть почту' }).first()).toBeVisible({ timeout: 15_000 })
 }
 
+async function expectFormFits(form) {
+    const layout = await form.evaluate(element => {
+        const parent = element.parentElement
+        const style = getComputedStyle(parent)
+        const bounds = element.getBoundingClientRect()
+        const left = parent.getBoundingClientRect().left + parent.clientLeft + parseFloat(style.paddingLeft)
+        const right = left + parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        const controls = [...element.querySelectorAll('input:not([type="hidden"]), button')]
+        return {
+            leftGap: Math.abs(bounds.left - left),
+            rightGap: Math.abs(bounds.right - right),
+            clipped: controls.filter(control => {
+                const rect = control.getBoundingClientRect()
+                return rect.left < bounds.left - 1 || rect.right > bounds.right + 1
+            }).map(control => control.name || control.textContent.trim()),
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }
+    })
+    expect(layout.leftGap).toBeLessThanOrEqual(1)
+    expect(layout.rightGap).toBeLessThanOrEqual(1)
+    expect(layout.clipped).toEqual([])
+    expect(layout.overflow).toBeLessThanOrEqual(0)
+}
+
 test('a verified rule and a manual share deliver the original HTML and files to one chosen recipient', async ({ page, browser, stack }) => {
     test.setTimeout(160_000)
     await signIn(page, stack.url, stack.admin.email, stack.admin.password)
     await page.goto(stack.url + '/admin/mailboxes')
-    await page.getByLabel('Имя до @').fill('forward-owner')
+    await page.getByLabel('Имя до @').fill('forward-owner'.padEnd(64, 'x'))
     await page.getByRole('button', { name: 'Создать ящик' }).click()
     const credentials = page.locator('.credentials code')
     await expect(credentials).toHaveCount(2)
@@ -30,10 +60,19 @@ test('a verified rule and a manual share deliver the original HTML and files to 
         await expect(owner).toHaveURL(stack.url + '/admin#auto-forwarding')
         const rule = owner.getByRole('region', { name: 'Автопересылка' })
         await expect.poll(() => rule.evaluate(section => section.contains(document.activeElement))).toBe(true)
-        const automatic = 'confirmed@reader.test'
-        const manual = 'colleague@reader.test'
+        const automatic = 'a'.repeat(64) + '@reader.test'
+        const manual = 'm'.repeat(64) + '@reader.test'
+        await owner.locator('.owner-password summary').click()
         await rule.getByRole('button', { name: 'Настроить' }).click()
-        await rule.getByLabel('Адрес назначения').fill(automatic)
+        const destination = rule.getByLabel('Адрес назначения')
+        await destination.fill(automatic)
+        for (const [width, height] of phoneViewports) {
+            await owner.setViewportSize({ width, height })
+            await expect(destination).toBeFocused()
+            await expect(destination).toHaveValue(automatic)
+            await expectFormFits(rule.locator('form.stack-form'))
+            await expectFormFits(owner.locator('.owner-password form'))
+        }
         await rule.getByLabel('Текущий пароль').fill(password)
         await rule.getByRole('button', { name: 'Получить код' }).click()
         await expect(rule.getByLabel('Код из письма')).toBeFocused()
@@ -65,9 +104,13 @@ test('a verified rule and a manual share deliver the original HTML and files to 
         await owner.getByRole('link', { name: 'Переслать' }).click()
         await expect(owner.getByLabel('Кому')).toBeFocused()
         await expect(owner.getByLabel('Кому')).toHaveCSS('outline-style', 'none')
-        await owner.setViewportSize({ width: 320, height: 740 })
-        expect(await owner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
         await owner.getByLabel('Кому').fill(manual)
+        for (const [width, height] of phoneViewports) {
+            await owner.setViewportSize({ width, height })
+            await expect(owner.getByLabel('Кому')).toBeFocused()
+            await expect(owner.getByLabel('Кому')).toHaveValue(manual)
+            await expectFormFits(owner.locator('.message-forward form'))
+        }
         await owner.getByRole('button', { name: 'Отправить' }).click()
         await expect.poll(() => stack.captures('auto').length, { timeout: 25_000 }).toBe(2)
         const copies = stack.captures('auto')

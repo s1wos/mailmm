@@ -156,7 +156,6 @@ async function save(event: SubmitEvent, method: string) {
 <style scoped>
 .rule-card { margin-bottom: 1rem; }
 .rule-status { margin-top: .65rem; overflow-wrap: anywhere; }
-.stack-form { max-width: 28rem; }
 .rule-actions { display: flex; align-items: flex-start; flex-wrap: wrap; gap: .65rem; margin-top: .9rem; }
 .stack-form .rule-actions { margin: 0; }
 .rule-actions small { display: block; }
