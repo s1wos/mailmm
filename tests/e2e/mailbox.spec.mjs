@@ -773,6 +773,88 @@ test('a permanent mailbox owner can save and cancel a forwarding address while s
     }
 })
 
+test('owner search keeps its page across reading and updates counts after trash and restore', async ({ browser, page, stack }) => {
+    await login(page, stack.url, stack.admin)
+    await page.goto(stack.url + '/admin/mailboxes')
+    await page.getByLabel('Имя до @').fill('search-owner')
+    await page.getByRole('button', { name: 'Создать ящик' }).click()
+    const credentials = page.locator('.credentials code')
+    await expect(credentials).toHaveCount(2)
+    const [email, password] = await credentials.allTextContents()
+    stack.sql(`INSERT INTO messages (email_id, recipient, "from", from_name, subject, received_at)
+        SELECT e.id, e.email, 'orders@example.org', 'Книжный магазин', 'Заказ ' || n,
+            statement_timestamp() - interval '1 minute'
+        FROM emails e CROSS JOIN generate_series(1, 26) n WHERE e.email = :'recipient'`, ['-v', 'recipient=' + email])
+    stack.seedInbox(email, 30, 'Другое письмо')
+
+    const owner = await browser.newPage()
+    const resumeRefresh = Promise.withResolvers()
+    try {
+        await login(owner, stack.url, { email, password })
+        await openRealtimeMailbox(owner, stack.url)
+        // The socket subscription rereads the inbox after the panel first renders.
+        let inboxReads = 0
+        await owner.route(stack.url + '/admin', async route => {
+            if (route.request().resourceType() === 'fetch' && ++inboxReads === 2) await resumeRefresh.promise
+            await route.continue()
+        })
+        await owner.getByRole('link', { name: 'Поиск по письмам' }).click()
+        const input = owner.getByLabel('Тема или отправитель')
+        const count = owner.locator('.mail-card .card-heading .count')
+        await expect(input).toBeFocused()
+        await expect.poll(() => inboxReads).toBeGreaterThanOrEqual(2)
+        await input.fill('  МАГАЗИН  ')
+        await input.press('Enter')
+        await expect(owner).toHaveURL(url => url.searchParams.get('q') === 'МАГАЗИН')
+        resumeRefresh.resolve()
+        await expect(count).toHaveText('26')
+        await owner.getByRole('link', { name: 'Вперёд' }).click()
+        const order = owner.getByRole('link', { name: /Заказ 1 Книжный магазин/ })
+        await expect(order).toBeVisible()
+        const resultsUrl = owner.url()
+        await order.click()
+        await expect(owner.getByRole('heading', { name: 'Заказ 1' })).toBeVisible()
+        await owner.goBack()
+        await expect(owner).toHaveURL(resultsUrl)
+        await expect(order).toBeVisible()
+
+        const opened = owner.context().waitForEvent('page')
+        await order.click({ modifiers: ['ControlOrMeta'] })
+        const tab = await opened
+        await tab.getByRole('link', { name: 'К списку писем' }).click()
+        await expect(tab).toHaveURL(resultsUrl)
+        await expect(tab.getByRole('link', { name: /Заказ 1 Книжный магазин/ })).toBeVisible()
+        await tab.close()
+
+        await order.click()
+        await owner.getByRole('button', { name: 'В корзину' }).click()
+        await expect(owner.getByRole('button', { name: 'Восстановить' })).toBeVisible()
+        await owner.getByRole('link', { name: 'К списку писем' }).click()
+        await expect(count).toHaveText('25')
+        await expect(order).toHaveCount(0)
+        await owner.getByRole('link', { name: 'Корзина', exact: true }).click()
+        await expect(owner).toHaveURL(stack.url + '/admin?folder=trash')
+        await expect(input).toHaveCount(0)
+        await order.click()
+        await owner.getByRole('button', { name: 'Восстановить' }).click()
+        await expect(owner.getByRole('button', { name: 'В корзину' })).toBeVisible()
+        await owner.goto(resultsUrl)
+        await expect(count).toHaveText('26')
+        await expect(owner.getByText('Страница 1', { exact: true })).toBeVisible()
+        await owner.getByRole('link', { name: 'Вперёд' }).click()
+        await expect(order).toBeVisible()
+
+        await input.fill('нет такого заказа')
+        await owner.getByRole('button', { name: 'Найти' }).click()
+        await expect(owner.getByText('Писем по этому запросу нет')).toBeVisible()
+        await owner.getByRole('link', { name: 'Сбросить' }).click()
+        await expect(count).toHaveText('56')
+    } finally {
+        resumeRefresh.resolve()
+        await owner.close()
+    }
+})
+
 test('two owner sessions move and restore the same letter across the public reader and trash', async ({ browser, page, stack }) => {
     await login(page, stack.url, stack.admin)
     await page.goto(stack.url + '/admin/mailboxes')

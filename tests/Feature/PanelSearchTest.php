@@ -1,0 +1,174 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Middleware\LimitRepeatedAction;
+use App\Models\Email;
+use App\Models\Message;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+class PanelSearchTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $owner;
+
+    private Email $box;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutMiddleware(LimitRepeatedAction::class);
+        config(['mailbox.search_enabled' => true]);
+        $this->owner = User::factory()->create();
+        $this->box = $this->owner->mailbox()->create(['email' => $this->owner->email]);
+        $this->actingAs($this->owner);
+    }
+
+    private function letter(array $fields, ?Email $box = null): Message
+    {
+        $box ??= $this->box;
+
+        return $box->messages()->create($fields + [
+            'from' => 'sender@example.org', 'recipient' => $box->email, 'received_at' => now(),
+        ]);
+    }
+
+    public function test_only_retained_inbox_matches_contribute_to_results_count_and_expiry(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $subject = $this->letter(['subject' => 'Receipt !_50%', 'received_at' => now()->subDay()]);
+        $sender = $this->letter(['from_name' => 'Bookshop RECEIPT']);
+        $address = $this->letter(['from' => 'receipt@example.org']);
+        $this->letter(['subject' => 'Receipt', 'is_pending' => true]);
+        $this->letter(['from_name' => 'Receipt', 'received_at' => now()->subDays(Message::RETENTION_DAYS)]);
+        $other = User::factory()->create();
+        $this->letter(['from' => 'receipt@example.org'], $other->mailbox()->create(['email' => $other->email]));
+        $this->letter(['subject' => 'ordinary', 'received_at' => now()->subDays(3)]);
+
+        $results = $this->getJson('/admin?q=%20receipt%20')->assertOk()
+            ->assertJsonPath('q', 'receipt')->assertJsonPath('messages.total', 3)
+            ->assertJsonPath('messages.data.1.from_name', 'Bookshop RECEIPT')
+            ->assertJsonPath('nextExpiryAt', Message::expiresAt($subject->received_at)->toISOString());
+        $this->assertSame([$address->id, $sender->id, $subject->id], array_column($results->json('messages.data'), 'id'));
+        foreach (['%', '_', '!', '!_50%'] as $literal) {
+            $this->getJson('/admin?q='.rawurlencode($literal))->assertOk()
+                ->assertJsonPath('messages.total', 1)->assertJsonPath('messages.data.0.id', $subject->id);
+        }
+        $this->getJson('/admin?q=nothing')->assertJsonPath('messages.total', 0)->assertJsonPath('nextExpiryAt', null);
+        $this->getJson('/admin?q=%20%20')->assertJsonPath('messages.total', 4)->assertJsonPath('q', '');
+        $this->box->update(['closed_at' => now()]);
+        $this->getJson('/admin?q=receipt')->assertJsonPath('messages.total', 0);
+    }
+
+    public function test_search_cursors_and_return_links_follow_the_owner_query_version_and_folder(): void
+    {
+        $oldest = $this->letter(['from_name' => 'Shop', 'received_at' => now()->subDay()]);
+        for ($i = 0; $i < 25; $i++) {
+            $this->letter(['subject' => 'Shop receipt']);
+        }
+        $this->letter(['subject' => 'Unrelated']);
+        $url = '/admin?q=shop';
+        $first = $this->getJson($url)->assertJsonCount(25, 'messages.data')->assertJsonPath('messages.total', 26);
+        $next = $first->json('messages.next_page_url');
+        $second = $this->getJson($next)->assertOk()->assertJsonCount(1, 'messages.data')
+            ->assertJsonPath('messages.data.0.id', $oldest->id)->assertJsonPath('listQuery.page', 2);
+        $link = route('panel.message', ['message' => $oldest->id] + $second->json('listQuery'), false);
+        $this->getJson($link)->assertJsonPath('backUrl', $next);
+        $this->getJson($url.'&page=2')->assertJsonPath('messages.data.0.id', $oldest->id);
+        $this->getJson(str_replace('q=shop', 'q=unrelated', $next))->assertJsonPath('messages.current_page', 1)
+            ->assertJsonPath('messages.total', 1)->assertJsonMissingPath('listQuery.cursor');
+        $other = User::factory()->create();
+        $this->letter(['subject' => 'Shop'], $other->mailbox()->create(['email' => $other->email]));
+        $this->actingAs($other)->getJson($next)->assertJsonPath('messages.current_page', 1)->assertJsonPath('messages.total', 1);
+        $this->actingAs($this->owner);
+        config(['mailbox.search_cursor_version' => '2']);
+        $updated = $this->getJson($next)->assertJsonPath('messages.current_page', 1)->assertJsonMissingPath('listQuery.cursor');
+        $next = $updated->json('messages.next_page_url');
+
+        $move = $this->putJson("/api/messages/{$oldest->id}/trash", ['expected_reset_revision' => $first->json('reset_revision')])
+            ->assertOk();
+        $this->getJson($next)->assertJsonPath('messages.current_page', 1)->assertJsonPath('messages.total', 25);
+        $this->getJson($next.'&folder=trash')->assertJsonPath('messages.total', 1)->assertJsonPath('messages.data.0.id', $oldest->id)
+            ->assertJsonPath('q', '')->assertJsonMissingPath('listQuery.q')->assertJsonPath('messages.current_page', 1);
+        $this->deleteJson("/api/messages/{$oldest->id}/trash", ['expected_reset_revision' => $move->json('reset_revision')])->assertOk();
+        $this->getJson($url)->assertJsonPath('messages.total', 26);
+        $this->getJson($url.'&page=2')->assertJsonPath('messages.data.0.id', $oldest->id);
+    }
+
+    public function test_expiry_reopens_the_first_search_page_with_a_fresh_count(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $this->letter(['subject' => 'Receipt', 'received_at' => now()->subDays(Message::RETENTION_DAYS)->addSecond()]);
+        for ($i = 0; $i < 25; $i++) {
+            $this->letter(['subject' => 'Receipt']);
+        }
+        $next = $this->getJson('/admin?q=receipt')->assertJsonPath('messages.total', 26)->json('messages.next_page_url');
+        $this->travel(1)->second();
+        $this->getJson($next)->assertJsonPath('messages.current_page', 1)->assertJsonPath('messages.total', 25)
+            ->assertJsonPath('q', 'receipt')->assertJsonCount(25, 'messages.data');
+    }
+
+    public function test_pending_delivery_does_not_change_an_existing_search_snapshot(): void
+    {
+        $now = now()->startOfSecond();
+        $pending = $this->letter(['subject' => 'Shop', 'received_at' => $now->copy()->subSeconds(59), 'is_pending' => true]);
+        $ids = [];
+        for ($i = 0; $i < 51; $i++) {
+            $ids[] = $this->letter(['subject' => 'Shop', 'received_at' => $now->copy()->subSeconds(2 * $i)])->id;
+        }
+        Message::whereKey($ids[29])->toBase()->update(['inbox_revision' => null]);
+        Message::whereKey($ids[30])->toBase()->update(['inbox_revision' => 0]);
+
+        $next = $this->getJson('/admin?q=Shop')->assertJsonPath('messages.total', 51)->json('messages.next_page_url');
+        $pending->update(['is_pending' => false]);
+        $second = $this->getJson($next)->assertJsonPath('messages.total', 51);
+        self::assertSame(array_slice($ids, 25, 25), array_column($second->json('messages.data'), 'id'));
+        $this->getJson($second->json('messages.next_page_url'))->assertJsonPath('messages.total', 51)
+            ->assertJsonCount(1, 'messages.data')->assertJsonPath('messages.data.0.id', $ids[50]);
+        $this->getJson('/admin?q=Shop')->assertJsonPath('messages.total', 52);
+    }
+
+    public function test_search_cursor_distinguishes_queries_that_only_php_maps_to_the_same_lowercase(): void
+    {
+        for ($i = 0; $i < 26; $i++) {
+            $this->letter(['subject' => 'İ']);
+        }
+        $first = $this->getJson('/admin?q='.rawurlencode('İ'))->assertJsonPath('messages.total', 26);
+        parse_str(parse_url($first->json('messages.next_page_url'), PHP_URL_QUERY), $query);
+        $query['q'] = "i\u{0307}";
+
+        $this->getJson('/admin?'.http_build_query($query))->assertJsonPath('messages.current_page', 1)
+            ->assertJsonPath('messages.total', 0)->assertJsonMissingPath('listQuery.cursor');
+    }
+
+    public function test_the_rollout_switch_and_admin_recipient_filter_are_independent(): void
+    {
+        $this->letter(['subject' => 'One']);
+        $this->letter(['subject' => 'Two']);
+        $this->getJson('/admin?q[]=bad')->assertUnprocessable()->assertJsonValidationErrors('q');
+        $this->getJson('/admin?q='.str_repeat('x', 201))->assertUnprocessable();
+        config(['mailbox.search_enabled' => false]);
+        $this->getJson('/admin?q=One')->assertJsonPath('q', '')->assertJsonPath('searchEnabled', false)
+            ->assertJsonPath('messages.total', 2);
+        config(['mailbox.search_enabled' => true]);
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $this->getJson('/admin/archive?q=missing&recipient='.rawurlencode($this->owner->email))
+            ->assertJsonPath('messages.total', 2)->assertJsonPath('listQuery.recipient', $this->owner->email)
+            ->assertJsonMissingPath('listQuery.q')->assertJsonPath('searchEnabled', false);
+    }
+
+    public function test_postgres_matches_cyrillic_case_in_subject_and_display_name(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('PostgreSQL ILIKE uses the database locale for Cyrillic.');
+        }
+        $letter = $this->letter(['subject' => 'Электронный ЧЕК за ноябрь', 'from_name' => 'Книжный магазин']);
+        foreach (['чек', 'МАГАЗИН', 'EXAMPLE.ORG'] as $term) {
+            $this->getJson('/admin?q='.rawurlencode($term))->assertOk()->assertJsonPath('messages.data.0.id', $letter->id);
+        }
+    }
+}

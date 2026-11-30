@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createSSRApp } from 'vue'
+import { createSSRApp, nextTick, reactive, type Ref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { loadComponent } from './vueFixture.ts'
+import { loadComponent, mountSsrComponent } from './vueFixture.ts'
 
 const admin = { id: 1, email: 'admin@example.test', is_admin: true }
 const owner = { id: 2, email: 'owner@example.test', is_admin: false }
@@ -38,16 +38,66 @@ test('a filtered archive keeps the recipient and cursor when opening a letter an
     assert.match(html, /Без темы/)
     assert.match(html, /Отправитель не указан/)
     assert.match(html, /19\.11\.2026, 23:59/)
+    assert.match(html, /name="recipient"/)
+    assert.doesNotMatch(html, /Тема или отправитель/)
 })
 
 test('the mailbox owner sees their own inbox without the administrator search or recipient column', async () => {
     const html = await render('Archive', {
-        user: owner, recipient: '', listQuery: {},
+        user: owner, recipient: '', folder: 'inbox', q: '', searchEnabled: true, listQuery: {},
         messages: { data: [letter], current_page: 1, last_page: 1, total: 1, prev_page_url: null, next_page_url: null },
     }, '/admin')
     assert.match(html, /Моя почта/)
     assert.match(html, /owner@example\.test/)
-    assert.doesNotMatch(html, /type="search"|recipient-cell/)
+    assert.match(html, /Тема или отправитель/)
+    assert.match(html, /name="q"/)
+    assert.doesNotMatch(html, /Поиск по получателю|recipient-cell/)
+})
+
+test('refreshing the same owner inbox preserves an unsubmitted search', async () => {
+    const archive = await loadComponent('/resources/js/panel/Archive.vue')
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin', component: archive }] })
+    await router.push('/admin')
+    const props = reactive({ page: { user: owner, q: '', folder: 'inbox' } })
+    const form = mountSsrComponent<{ filter: Ref<string> }>(archive, props, router)
+    try {
+        form.state.filter.value = 'черновик'
+        props.page = { ...props.page }
+        await nextTick()
+        assert.equal(form.state.filter.value, 'черновик')
+        props.page = { ...props.page, q: 'другой запрос' }
+        await nextTick()
+        assert.equal(form.state.filter.value, 'другой запрос')
+    } finally {
+        form.unmount()
+    }
+})
+
+test('owner results link to exact search pages and show the sender name with the address', async () => {
+    const url = '/admin?q=example.org&page=2&cursor=current'
+    const search = {
+        user: owner, recipient: '', folder: 'inbox', q: 'example.org', searchEnabled: true,
+        listQuery: { q: 'example.org', page: 2, cursor: 'current' },
+        messages: { data: [{ ...letter, from: 'orders@example.org', from_name: 'Книжный магазин' }],
+            current_page: 2, last_page: 2, total: 26, prev_page_url: '/admin?q=example.org&cursor=previous', next_page_url: null },
+    }
+    const html = await render('Archive', search, url)
+    assert.match(html, /Книжный магазин &lt;orders@example\.org&gt;/)
+    assert.match(html, /href="\/admin\/messages\/37\?q=example\.org&amp;page=2&amp;cursor=current"/)
+    assert.match(html, /href="\/admin\?q=example\.org&amp;cursor=previous"/)
+    assert.match(html, /href="\/admin"[^>]*>Сбросить/)
+
+    const message = await render('Message', { user: owner, backUrl: url, letter: { ...letter,
+        body_text: '', attachments: [] } }, '/admin/messages/37?q=example.org&page=2&cursor=current')
+    assert.match(message, /href="\/admin\?q=example\.org&amp;page=2&amp;cursor=current"/)
+
+    const empty = { ...search, messages: { ...search.messages, data: [], total: 0, current_page: 1, last_page: 1, prev_page_url: null } }
+    assert.match(await render('Archive', empty, url), /Писем по этому запросу нет/)
+    const trash = await render('Archive', { ...empty, q: '', folder: 'trash', listQuery: { folder: 'trash' } }, '/admin?folder=trash')
+    assert.match(trash, /Корзина пуста/)
+    assert.doesNotMatch(trash, /Тема или отправитель|Сбросить/)
+    const paused = await render('Archive', { ...empty, q: '', searchEnabled: false, listQuery: {} }, '/admin')
+    assert.doesNotMatch(paused, /Тема или отправитель|Сбросить/)
 })
 
 test('a message keeps its exact return URL, displays text literally, and links to a downloadable attachment', async () => {

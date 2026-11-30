@@ -31,6 +31,18 @@ final class PanelMessages
         return $user->is_admin ? $query : $query->inOwnerFolder($user->id, $folder);
     }
 
+    public static function matchingSenderOrSubject(Builder $query, string $search): Builder
+    {
+        $operator = $query->getConnection()->getDriverName() === 'pgsql' ? 'ILIKE' : 'LIKE';
+        $pattern = '%'.strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+
+        return $query->where(function (Builder $matches) use ($operator, $pattern) {
+            foreach (['subject', 'from_name', 'from'] as $column) {
+                $matches->orWhereRaw("\"$column\" $operator ? ESCAPE '!'", [$pattern]);
+            }
+        });
+    }
+
     public static function folderState(?User $user, ?int $messageId = null): array
     {
         if (! $user || $user->is_admin) {

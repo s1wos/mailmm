@@ -41,7 +41,7 @@ class MailDashboard
             ],
             'days' => $days,
             'recentMessages' => Message::retained()->latest('received_at')->latest('id')->limit(6)
-                ->get(['id', 'from', 'recipient', 'subject', 'received_at'])->map->panelSummary(),
+                ->get(['id', 'from', 'from_name', 'recipient', 'subject', 'received_at'])->map->panelSummary(),
         ];
     }
 }

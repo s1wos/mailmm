@@ -3,7 +3,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import PanelIcon from './PanelIcon.vue'
 import MessageForwarding from './MessageForwarding.vue'
 import MessageFolderAction from '../components/MessageFolderAction.vue'
-import { formatTimestamp } from './format'
+import { formatSender, formatTimestamp } from './format'
 import type { MessagePage } from './types'
 import { useActionGuard } from '../useActionGuard'
 import PlainMailBody from '../components/PlainMailBody.vue'
@@ -29,7 +29,7 @@ function returnToList(event: MouseEvent) {
     <article class="card message-card">
         <h1 class="icon-heading"><PanelIcon name="mail" /> {{ page.letter.subject || 'Без темы' }}</h1>
         <dl class="detail-list">
-            <div><dt>Отправитель</dt><dd>{{ page.letter.from || 'Не указан' }}</dd></div>
+            <div><dt>Отправитель</dt><dd>{{ formatSender(page.letter) || 'Не указан' }}</dd></div>
             <div><dt>Получатель</dt><dd>{{ page.letter.recipient }}</dd></div>
             <div>
                 <dt>Получено</dt>

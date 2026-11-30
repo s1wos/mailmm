@@ -2,6 +2,7 @@ export interface Mailbox {
     id: number
     email: string
     expires_at: string | null
+    search_enabled?: boolean
     can_manage_trash?: boolean
 }
 

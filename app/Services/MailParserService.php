@@ -16,7 +16,7 @@ class MailParserService
     {
         $message = (new MailMimeParser)->parse($raw, false);
         $this->applyDigestDefaults($message);
-        $from = $message->getHeader('From');
+        [$email, $name] = $this->sender($message);
 
         $attachments = [];
         $files = [
@@ -38,11 +38,34 @@ class MailParserService
         }
 
         return new ParsedMail(
-            from: $this->text($from instanceof AddressHeader ? $from->getEmail() : null) ?? '',
+            from: $email,
             subject: $this->text($message->getSubject()),
             bodyText: $this->bodyText($message),
             attachments: $attachments,
+            fromName: $name,
         );
+    }
+
+    /**
+     * @param  resource  $stream
+     * @return array{string, ?string}
+     */
+    public function senderFromOriginal(mixed $stream): array
+    {
+        // Requesting the root header leaves the MIME body untouched.
+        return $this->sender((new MailMimeParser)->parse($stream, false));
+    }
+
+    /** @return array{string, ?string} */
+    private function sender(IMimePart $message): array
+    {
+        $from = $message->getHeader('From');
+        if (! $from instanceof AddressHeader) {
+            return ['', null];
+        }
+        $name = trim($this->text($from->getPersonName()) ?? '');
+
+        return [$this->text($from->getEmail()) ?? '', $name === '' ? null : $name];
     }
 
     private function text(?string $value): ?string

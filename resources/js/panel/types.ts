@@ -9,6 +9,7 @@ export interface PanelUser {
 export interface PanelLetterSummary {
     id: number
     from: string | null
+    from_name: string | null
     recipient: string
     subject: string | null
     received_at: string
@@ -54,6 +55,8 @@ export interface ArchivePage extends OwnerFolder {
     nextExpiryAt: string | null
     user: PanelUser
     recipient: string
+    q: string
+    searchEnabled: boolean
     messages: Paginated<PanelLetterSummary>
     listQuery: Record<string, string | number>
     forwarding?: ForwardingRule | null

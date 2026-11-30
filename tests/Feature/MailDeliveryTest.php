@@ -322,6 +322,7 @@ class MailDeliveryTest extends TestCase
         self::assertEquals($guest->id, $message->email_id);
         self::assertSame('guest@mail.test', $message->recipient);
         self::assertSame('sender@example.org', $message->from);
+        self::assertSame('Sender', $message->from_name);
         self::assertSame('Привет', $message->subject);
         self::assertTrue(now()->equalTo($message->received_at));
         self::assertSame("Hello & welcome!\nSecond line.", $message->body_text);
@@ -465,13 +466,14 @@ class MailDeliveryTest extends TestCase
         $oldFiles = array_slice($pending->attachments, 0, 2);
         $obsoletePath = $oldFiles[0]['path'].'-obsolete';
         $oldFiles[] = [...$oldFiles[0], 'path' => $obsoletePath];
-        $pending->update(['body_text' => 'Outdated body', 'body_html' => '<p>Previously stored HTML</p>', 'attachments' => $oldFiles]);
+        $pending->update(['body_text' => 'Outdated body', 'body_html' => '<p>Previously stored HTML</p>', 'attachments' => $oldFiles, 'from_name' => null]);
         $disk->delete('mail');
         $disk->put($obsoletePath, 'previous partial copy');
 
         self::assertSame(0, $this->deliver('guest@mail.test', $raw));
         $delivered = Message::query()->retained()->sole();
         self::assertSame($pending->id, $delivered->id);
+        self::assertSame('Sender', $delivered->from_name);
         self::assertStringContainsString('Additional note.', $delivered->body_text);
         self::assertSame('<p>Previously stored HTML</p>', $delivered->body_html);
         self::assertCount(3, $delivered->attachments);

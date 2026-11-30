@@ -125,7 +125,7 @@ async function contentReady(focus = true) {
     if (focus) {
         if (route.hash) {
             const targetHeading = document.getElementById(route.hash.slice(1))
-            if (targetHeading?.id === 'auto-forwarding') targetHeading.focus({ preventScroll: true })
+            if (targetHeading?.id === 'auto-forwarding' || targetHeading?.id === 'q') targetHeading.focus({ preventScroll: true })
             targetHeading?.scrollIntoView()
         }
         else if (page.value?.screen === 'login') main.value?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })

@@ -1,3 +1,5 @@
+import type { PanelLetterSummary } from './types'
+
 const timestamp = new Intl.DateTimeFormat('ru-RU', {
     timeZone: 'UTC',
     day: '2-digit',
@@ -14,4 +16,8 @@ export function formatTimestamp(value: string) {
 
 export function formatCount(value: number) {
     return number.format(value)
+}
+
+export function formatSender({ from, from_name }: PanelLetterSummary) {
+    return from_name && from ? `${from_name} <${from}>` : from || from_name
 }

@@ -28,6 +28,7 @@ class Message extends Model
         'delivery_key',
         'is_pending',
         'from',
+        'from_name',
         'subject',
         'body_text',
         'body_html',
@@ -83,7 +84,7 @@ class Message extends Model
 
     public function panelSummary(): array
     {
-        return $this->only(['id', 'recipient', 'from', 'subject', 'received_at']) + [
+        return $this->only(['id', 'recipient', 'from', 'from_name', 'subject', 'received_at']) + [
             'expires_at' => self::expiresAt($this->received_at)->toISOString(),
         ];
     }
@@ -97,28 +98,45 @@ class Message extends Model
         return $this->body_text;
     }
 
+    /** @return resource|null The caller closes the stream. */
+    public function openVerifiedOriginal()
+    {
+        if (! $this->hasOriginal() || ! preg_match('/\A[a-f0-9]{64}\z/', $this->delivery_key ?? '')
+            || $this->raw_path !== self::originalPath($this->delivery_key)) {
+            return null;
+        }
+        $stream = null;
+        try {
+            $stream = Storage::disk('local')->readStream($this->raw_path);
+            if (is_resource($stream) && (fstat($stream)['size'] ?? null) === $this->raw_size) {
+                $digest = hash_init('sha256');
+                if (hash_update_stream($digest, $stream) === $this->raw_size
+                    && hash_equals($this->raw_sha256, hash_final($digest)) && rewind($stream)) {
+                    return $stream;
+                }
+            }
+        } catch (\Exception|\ValueError) {
+            // The file can disappear during retention cleanup.
+        }
+        if (is_resource($stream)) {
+            fclose($stream);
+        }
+
+        return null;
+    }
+
     /** @param list<string>|null $plainAlternatives */
     public function htmlPreview(?array &$plainAlternatives = null): ?string
     {
         $proxy = MailImageUrl::forMessage($this->id);
-        if ($this->hasOriginal() && preg_match('/\A[a-f0-9]{64}\z/', $this->delivery_key ?? '')
-            && $this->raw_path === self::originalPath($this->delivery_key)) {
-            $stream = null;
+        $stream = $this->openVerifiedOriginal();
+        if ($stream !== null) {
             try {
-                $stream = Storage::disk('local')->readStream($this->raw_path);
-                if (is_resource($stream) && (fstat($stream)['size'] ?? null) === $this->raw_size) {
-                    $digest = hash_init('sha256');
-                    if (hash_update_stream($digest, $stream) === $this->raw_size
-                        && hash_equals($this->raw_sha256, hash_final($digest)) && rewind($stream)) {
-                        return app(MailParserService::class)->htmlPreview($stream, $proxy, $plainAlternatives);
-                    }
-                }
+                return app(MailParserService::class)->htmlPreview($stream, $proxy, $plainAlternatives);
             } catch (\Exception|\ValueError) {
-                // Keep the archived body readable if the original cannot be opened or parsed.
+                // Keep the archived body readable if the original cannot be parsed.
             } finally {
-                if (is_resource($stream)) {
-                    fclose($stream);
-                }
+                fclose($stream);
             }
         }
 

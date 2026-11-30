@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { AtSign, Check, Clock3, Copy, Forward, Infinity as InfinityIcon, Repeat2, X } from '@lucide/vue'
+import { AtSign, Check, Clock3, Copy, Forward, Infinity as InfinityIcon, Repeat2, Search, X } from '@lucide/vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useEmailStore } from '../stores/emailStore'
 import { useActionGuard } from '../useActionGuard'
@@ -128,6 +128,10 @@ async function confirmRotation() {
                 </button>
                 <RouterLink v-else-if="store.panelUrl && !store.isAdmin" class="btn change-btn" :to="store.panelUrl + '#auto-forwarding'">
                     <Forward aria-hidden="true" /> Автопересылка
+                </RouterLink>
+                <RouterLink v-if="permanent && store.panelUrl && !store.isAdmin && store.mailbox?.search_enabled"
+                    class="btn change-btn" :to="store.panelUrl + '#q'">
+                    <Search aria-hidden="true" /> Поиск по письмам
                 </RouterLink>
             </div>
             <span class="visually-hidden" role="status">{{ copied ? 'Адрес скопирован' : '' }}</span>

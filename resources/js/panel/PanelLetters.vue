@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
 import PanelIcon from './PanelIcon.vue'
-import { formatTimestamp } from './format'
+import { formatSender, formatTimestamp } from './format'
 import type { PanelLetterSummary } from './types'
 
 defineProps<{
@@ -33,7 +33,7 @@ defineProps<{
                         <span class="mail-icon"><PanelIcon name="mail" /></span>
                         <span class="cell-lines">
                             <strong>{{ letter.subject || 'Без темы' }}</strong>
-                            <small>{{ letter.from || 'Отправитель не указан' }}</small>
+                            <small>{{ formatSender(letter) || 'Отправитель не указан' }}</small>
                         </span>
                     </span>
                     <span v-if="isAdmin" class="recipient-cell" :title="letter.recipient">{{ letter.recipient }}</span>

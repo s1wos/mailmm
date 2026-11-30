@@ -57,6 +57,7 @@ class MailDeliveryService
             $content = [
                 ...$original,
                 'from' => $parsed->from,
+                'from_name' => $parsed->fromName,
                 'subject' => $parsed->subject,
                 'body_text' => $parsed->bodyText,
                 'attachments' => $files,

@@ -22,6 +22,7 @@ export const test = base.extend({
             HTTP_BIND: '127.0.0.1:', HTTPS_BIND: '127.0.0.1:', SMTP_BIND: '127.0.0.1:',
             DB_DATABASE: 'mailmm',
             MAILMM_TAG: 'local', MAILBOX_DOMAIN: 'mailmm.test', MX_HOST: 'mx.mailmm.test', MX_PREVIOUS_HOSTS: '',
+            MAILBOX_SEARCH_ENABLED: 'true',
             APP_KEY: 'base64:' + randomBytes(32).toString('base64'),
             PG_ADMIN_PASSWORD: secret(), DB_PASSWORD: secret(), SMTP_LOOKUP_PASSWORD: secret(),
             REVERB_APP_KEY: secret(), REVERB_APP_SECRET: secret(),

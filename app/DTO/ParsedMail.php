@@ -10,5 +10,6 @@ readonly class ParsedMail
         public ?string $subject,
         public ?string $bodyText,
         public array $attachments,
+        public ?string $fromName = null,
     ) {}
 }

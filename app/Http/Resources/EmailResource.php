@@ -25,6 +25,7 @@ class EmailResource extends JsonResource
 
         return ['id' => $this->id, 'email' => $this->email, 'expires_at' => $this->expires_at?->toISOString(),
             'can_manage_trash' => $user && ! $user->is_admin && $this->owner_user_id === $user->id
-                && $this->expires_at === null && $this->closed_at === null];
+                && $this->expires_at === null && $this->closed_at === null]
+            + ($this->owner_user_id === null ? [] : ['search_enabled' => (bool) config('mailbox.search_enabled')]);
     }
 }

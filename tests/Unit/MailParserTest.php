@@ -7,6 +7,20 @@ use PHPUnit\Framework\TestCase;
 
 class MailParserTest extends TestCase
 {
+    public function test_sender_name_is_decoded_from_the_address_used_for_delivery(): void
+    {
+        $name = 'Книжный магазин';
+        foreach ([
+            '=?UTF-8?B?'.base64_encode($name).'?= <first@example.org>, Second <second@example.org>' => $name,
+            'first@example.org, Second <second@example.org>' => null,
+            'first@example.org' => null,
+        ] as $header => $expected) {
+            $mail = (new MailParserService)->parse("From: {$header}\r\n\r\nText");
+            self::assertSame('first@example.org', $mail->from);
+            self::assertSame($expected, $mail->fromName);
+        }
+    }
+
     public function test_a_digest_preserves_the_nested_message_with_explicit_or_default_content_type(): void
     {
         $nested = "From: author@example.test\r\nSubject: Entry\r\nContent-Type: text/plain\r\n"
