@@ -10,6 +10,7 @@ class PanelArchiveRequest extends FormRequest
     {
         return $this->wantsJson() ? [
             'recipient' => ['nullable', 'string', 'max:254'],
+            'folder' => ['nullable', 'in:inbox,trash'],
             'cursor' => ['nullable', 'string', 'max:2048'],
         ] : [];
     }

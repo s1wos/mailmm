@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 class Message extends Model
@@ -66,6 +67,13 @@ class Message extends Model
     public function scopeUnexpired(Builder $query): Builder
     {
         return $query->where('received_at', '>', now()->subDays(self::RETENTION_DAYS)->format($this->dateFormat));
+    }
+
+    public function scopeInOwnerFolder(Builder $query, int $ownerId, string $folder): Builder
+    {
+        $marks = DB::table('mailbox_message_trash')->select('message_id')->where('owner_user_id', $ownerId);
+
+        return $folder === 'trash' ? $query->whereIn('messages.id', $marks) : $query->whereNotIn('messages.id', $marks);
     }
 
     public static function expiresAt(CarbonInterface $receivedAt): CarbonInterface

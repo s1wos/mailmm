@@ -15,15 +15,22 @@ final class PanelArchivePage
 {
     private const PER_PAGE = 25;
 
-    public static function for(User $user, string $recipient, int $legacyPage, ?string $cursor): array
+    public static function for(User $user, string $recipient, int $legacyPage, ?string $cursor, string $folder = 'inbox'): array
     {
         $filter = $user->is_admin ? Str::lower($recipient) : '';
         $listQuery = $filter === '' ? [] : ['recipient' => $recipient];
         $route = $user->is_admin ? 'panel.archive' : 'panel.index';
         $scope = sprintf("panel-archive/1/%d/%d/%s\n", $user->id, $user->is_admin, hash('sha256', $filter));
+        $state = PanelMessages::folderState($user);
+        if (! $user->is_admin) {
+            $scope .= $folder.'/'.($state['reset_revision'] ?? 0)."\n";
+            if ($folder === 'trash') {
+                $listQuery['folder'] = $folder;
+            }
+        }
         $position = self::decode($scope, $cursor);
         $page = $position['page'] ?? ($cursor === null ? max(1, $legacyPage) : 1);
-        $query = PanelMessages::archiveCandidates($user);
+        $query = PanelMessages::archiveCandidates($user, $folder);
         if ($filter !== '') {
             $query->where('recipient', $filter);
         }
@@ -70,7 +77,8 @@ final class PanelArchivePage
             $previous = route($route, $listQuery + ($last > 1 ? ['page' => $last] : []), false);
         }
 
-        return [
+        return $state + [
+            'folder' => $folder,
             'nextExpiryAt' => $expiry,
             'messages' => [
                 'data' => $rows->map(fn (Message $letter) => $letter->panelSummary()),

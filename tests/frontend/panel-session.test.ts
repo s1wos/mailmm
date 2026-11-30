@@ -75,6 +75,22 @@ async function openPanel(t: TestContext, path: string) {
     return { router, html, respond, requests, dispatch: (event: Event) => events.dispatchEvent(event) }
 }
 
+test('reconnecting an owner panel re-reads the selected folder and its count', async t => {
+    const path = '/admin?folder=trash'
+    const panel = await openPanel(t, path)
+    const trash = { ...archive(owner), folder: 'trash', mailbox_id: 8, can_manage_trash: true,
+        reset_revision: 4, serverTime: beforeExpiry, nextExpiryAt: null }
+    await panel.respond(path, trash)
+    panel.dispatch(new Event('online'))
+    await panel.respond('/admin/session', { user: owner })
+    await panel.respond(path, { ...trash, reset_revision: 5, messages: { ...emptyList, total: 1, data: pageOfLetters(1, later) } })
+    const html = await panel.html()
+    assert.match(html, /Корзина/)
+    assert.match(html, /class="count">1</)
+    assert.match(html, /Letter 26/)
+    assert.deepEqual(panel.requests, [])
+})
+
 test('paging within a panel list keeps its rows mounted until the new page arrives', async t => {
     const panel = await openPanel(t, archivePath)
     await panel.respond(archivePath, firstOfTwoPages(later))

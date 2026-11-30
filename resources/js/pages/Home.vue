@@ -162,6 +162,7 @@ async function loadMore() {
         <section class="mail-section" aria-labelledby="inbox-title">
             <div class="inbox-heading">
                 <h2 id="inbox-title" ref="inboxTitle" tabindex="-1">Входящие <span v-if="store.checkedAt" class="count">{{ store.messages.length }}{{ store.nextCursor ? '+' : '' }}</span></h2>
+                <RouterLink v-if="store.mailbox?.can_manage_trash" class="text-btn trash-link" to="/admin?folder=trash">Корзина</RouterLink>
                 <button class="btn neutral-btn check-mail" type="button" :class="{ checked: manualCheck === 'checked' }"
                     :disabled="manualDisabled" :aria-disabled="guard.blocked('check') || undefined"
                     :aria-busy="manualCheck === 'checking'" @click="checkMail">
@@ -222,6 +223,8 @@ async function loadMore() {
 </template>
 
 <style scoped>
+.inbox-heading:has(.trash-link) { flex-wrap: wrap; }
+.trash-link { margin-inline-end: auto; min-height: 44px; }
 .check-mail.btn:hover, .check-mail.btn:active { transform: none; }
 .check-mail[aria-busy="true"] { cursor: progress; }
 .check-mail.checked { color: var(--mm-primary); background: var(--mm-primary-soft); }

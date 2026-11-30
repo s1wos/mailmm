@@ -2,7 +2,10 @@ export interface Mailbox {
     id: number
     email: string
     expires_at: string | null
+    can_manage_trash?: boolean
 }
+
+export type MailFolder = 'inbox' | 'trash'
 
 export type AddressFormat = 'random' | 'words'
 
@@ -37,10 +40,13 @@ export interface MessageSummary extends MessageHeader {
 
 export interface MessagePage {
     data: MessageSummary[]
-    meta: { next_cursor: string | null, delta?: boolean }
+    meta: { next_cursor: string | null, delta?: boolean, reset_revision?: number }
 }
 
 export interface EmailMessage extends MessageHeader {
+    folder?: MailFolder
+    can_manage_trash?: boolean
+    reset_revision?: number
     body_text: string | null
     alternative_text?: string | null
     html_preview: string | null

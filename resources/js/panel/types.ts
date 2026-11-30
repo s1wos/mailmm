@@ -1,4 +1,4 @@
-import type { ForwardAvailability, MailboxDomainOption } from '../model/types'
+import type { ForwardAvailability, MailboxDomainOption, MailFolder } from '../model/types'
 
 export interface PanelUser {
     id: number
@@ -41,7 +41,14 @@ export interface DashboardPage {
     recentMessages: PanelLetterSummary[]
 }
 
-export interface ArchivePage {
+interface OwnerFolder {
+    mailbox_id?: number
+    folder?: MailFolder
+    can_manage_trash?: boolean
+    reset_revision?: number
+}
+
+export interface ArchivePage extends OwnerFolder {
     screen: 'archive'
     serverTime: string
     nextExpiryAt: string | null
@@ -74,7 +81,7 @@ export interface MailForward {
     created_at: string
 }
 
-export interface MessagePage {
+export interface MessagePage extends OwnerFolder {
     screen: 'message'
     user: PanelUser
     backUrl: string

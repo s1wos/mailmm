@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { finishScrollRestoration } from '../router/scroll'
 import { useEmailStore } from '../stores/emailStore'
 import { useActionGuard, useNavigationGuard } from '../useActionGuard'
 import { notifyMailboxSessionChanged } from '../mailboxSocket'
+import { realtimeKey, subscribeMailbox } from '../bootstrap'
 import Archive from './Archive.vue'
 import Dashboard from './Dashboard.vue'
 import Errors from './Errors.vue'
@@ -25,11 +26,17 @@ const router = useRouter()
 const mailbox = useEmailStore()
 const path = computed(() => route.fullPath.split('#')[0])
 const page = shallowRef<PanelPageData | null>(null)
+const { echo } = inject(realtimeKey, { echo: null, configurationFailed: ref(false) })
+const ownerMailbox = computed(() => {
+    const data = page.value
+    return (data?.screen === 'archive' || data?.screen === 'message') && data.can_manage_trash ? data.mailbox_id : undefined
+})
 const user = shallowRef<PanelUser | null>(null)
 const tabCache = new Map<string, { data: PanelPageData, fetchedAt: number }>()
 const tabFreshnessMs = 60_000
 const restoredTab = ref(false)
 const changingQuery = ref(false)
+const backgroundRefresh = ref(false)
 const correctionHeight = ref<number>()
 const mailboxFormKey = ref(0)
 let receiptTarget = ''
@@ -165,12 +172,13 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
     navigationTarget = ''
     restoredTab.value = !!cached
     tabRefreshFailed.value = false
+    backgroundRefresh.value = mode === 'reload' && !!previous && !changingQuery.value
     changingQuery.value = !!previous && !cached
     page.value = cached?.data ?? (previous?.screen === 'mailboxes' && previous.credentials
         ? { ...previous, credentials: null } : previous)
     error.value = ''
     document.title = (page.value ? title(page.value) : 'Панель') + ' · mailmm'
-    if (menu.value) menu.value.open = false
+    if (menu.value && !backgroundRefresh.value) menu.value.open = false
     if (cached) {
         checkExpiry()
         void contentReady(!sameSection || !!route.hash)
@@ -219,7 +227,7 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
         changingQuery.value = false
         document.title = title(data) + ' · mailmm'
         checkExpiry()
-        if (!cached) await contentReady(!previous || !!route.hash)
+        if (!cached) await contentReady(!previous || (!!route.hash && !backgroundRefresh.value))
     } catch (cause) {
         if (request.signal.aborted) return
         correctionHeight.value = undefined
@@ -359,7 +367,8 @@ async function checkSession() {
         const result = await panelRequest<{ user: PanelUser | null }>('/admin/session', { signal: request.signal })
         if (request.signal.aborted) return
         if (result.user?.id === user.value?.id && result.user?.is_admin === user.value?.is_admin) {
-            if (listRefresh.value === 'failed') void refreshList()
+            if (ownerMailbox.value) void refreshFolder()
+            else if (listRefresh.value === 'failed') void refreshList()
             return
         }
         await accountChanged(result.user)
@@ -367,6 +376,52 @@ async function checkSession() {
         if (!request.signal.aborted && cause instanceof PanelHttpError && cause.status === 401) await requireLogin()
     }
 }
+
+let folderRead: Promise<boolean> | undefined
+let readAgain = false
+function refreshFolder(): Promise<boolean> {
+    if (folderRead) {
+        readAgain = true
+        return folderRead
+    }
+    folderRead = (async () => {
+        do {
+            readAgain = false
+            await load('reload', true)
+        } while (readAgain && ownerMailbox.value && !lifetime.signal.aborted)
+        return !tabRefreshFailed.value && !error.value && !changingQuery.value
+    })().finally(() => { folderRead = undefined })
+    return folderRead
+}
+
+watch(ownerMailbox, (id, _, onCleanup) => {
+    if (!echo || !id) return
+    let seen = -1
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let unsubscribe: (() => void) | undefined
+    function subscribe() {
+        unsubscribe?.()
+        unsubscribe = subscribeMailbox(echo!, id!, {
+            ready() { void refreshFolder() },
+            disconnected() {},
+            delivery() {},
+            folderChanged(epoch) {
+                const data = page.value
+                if (data?.screen !== 'archive' && data?.screen !== 'message') return
+                if (epoch <= Math.max(seen, data.reset_revision ?? -1)) return
+                seen = epoch
+                if (!document.hidden) void refreshFolder()
+            },
+            revoked() { void load() },
+            denied(status) {
+                if ([401, 403, 419].includes(status)) void refreshFolder()
+                else retry = setTimeout(subscribe, 5000)
+            },
+        })
+    }
+    subscribe()
+    onCleanup(() => { clearTimeout(retry); unsubscribe?.() })
+})
 
 async function logout() {
     if (signingOut.value) return
@@ -443,9 +498,12 @@ watch(path, (next, previous) => {
     receiptTarget = ''
     void load('navigate', previous?.split('?')[0] === route.path)
 }, { immediate: true })
-watch(() => route.hash, hash => { if (page.value && !changingQuery.value) void contentReady(!!hash) })
+watch(() => route.hash, hash => {
+    if (page.value && (!changingQuery.value || backgroundRefresh.value)) void contentReady(!!hash)
+})
 onMounted(() => {
     window.addEventListener('focus', checkSession)
+    window.addEventListener('online', checkSession)
     window.addEventListener('pagehide', resetAccount)
     window.addEventListener('pageshow', restoreDocument)
     document.addEventListener('visibilitychange', checkSession)
@@ -456,6 +514,7 @@ onBeforeUnmount(() => {
     lifetime.abort()
     resetAccount()
     window.removeEventListener('focus', checkSession)
+    window.removeEventListener('online', checkSession)
     window.removeEventListener('pagehide', resetAccount)
     window.removeEventListener('pageshow', restoreDocument)
     document.removeEventListener('visibilitychange', checkSession)
@@ -482,7 +541,7 @@ onBeforeUnmount(() => {
         </template>
         <main id="content" ref="main" :class="[user ? 'page' : 'login-wrap', { 'restored-tab': restoredTab }]" tabindex="-1"
             :style="correctionHeight ? { minHeight: correctionHeight + 'px' } : undefined"
-            :inert="changingQuery && !tabRefreshFailed" :aria-busy="(changingQuery && !tabRefreshFailed) || undefined" @submit.capture="invalidateOnSubmit">
+            :inert="changingQuery && !backgroundRefresh && !tabRefreshFailed" :aria-busy="(changingQuery && !tabRefreshFailed) || undefined" @submit.capture="invalidateOnSubmit">
             <div v-if="error" class="card form-card" role="alert">
                 <p>{{ error }}</p>
                 <button class="button secondary" :aria-disabled="actions.blocked(path) || undefined" @click="actions.run(path, 1000, () => load('retry'))">Повторить</button>
@@ -493,7 +552,7 @@ onBeforeUnmount(() => {
             <Errors v-else-if="page?.screen === 'errors'" :page="page" :refresh-failed="errorRefreshFailed" />
             <Archive v-else-if="page?.screen === 'archive'" :page="page" :refresh="listRefresh" @retry="refreshList"
                 @rule-updated="page = { ...page, forwarding: $event }" />
-            <Message v-else-if="page?.screen === 'message'" :page="page" />
+            <Message v-else-if="page?.screen === 'message'" :page="page" :refresh-folder="refreshFolder" />
             <Mailboxes v-else-if="page?.screen === 'mailboxes'" :key="mailboxFormKey" :page="page" :awaiting-page="changingQuery" @navigate="openReceipt"
                 @credentials-issued="page = { ...page, credentials: $event }" />
             <TemporaryMailboxes v-else-if="page?.screen === 'temporary-mailboxes'" :page="page" :refresh="listRefresh"

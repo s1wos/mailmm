@@ -5,21 +5,49 @@ namespace App\Services;
 use App\Models\Message;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 final class PanelMessages
 {
     public static function for(User $user): Builder
     {
-        return self::archiveCandidates($user)->where('is_pending', false);
+        return self::restrictToUser(Message::retained(), $user);
     }
 
-    public static function archiveCandidates(User $user): Builder
+    private static function restrictToUser(Builder $query, User $user): Builder
     {
-        $query = Message::unexpired();
         if (! $user->is_admin) {
             $query->whereIn('email_id', $user->mailbox()->activePermanent()->select('id'));
         }
 
         return $query;
+    }
+
+    /** Includes pending deliveries so the archive knows when its cached total can change. */
+    public static function archiveCandidates(User $user, string $folder): Builder
+    {
+        $query = self::restrictToUser(Message::unexpired(), $user);
+
+        return $user->is_admin ? $query : $query->inOwnerFolder($user->id, $folder);
+    }
+
+    public static function folderState(?User $user, ?int $messageId = null): array
+    {
+        if (! $user || $user->is_admin) {
+            return ['can_manage_trash' => false];
+        }
+        $box = $user->mailbox()->activePermanent()->leftJoin('mailbox_inbox_states', 'email_id', '=', 'emails.id')
+            ->select(['emails.id', 'reset_revision']);
+        if ($messageId !== null) {
+            $box->selectSub(DB::table('mailbox_message_trash')->select('message_id')
+                ->where('owner_user_id', $user->id)->where('message_id', $messageId), 'trashed_message_id');
+        }
+        $state = $box->first();
+        if (! $state) {
+            return ['can_manage_trash' => false];
+        }
+
+        return ['can_manage_trash' => true, 'mailbox_id' => $state->id, 'reset_revision' => (int) $state->reset_revision]
+            + ($messageId !== null ? ['folder' => $state->trashed_message_id ? 'trash' : 'inbox'] : []);
     }
 }

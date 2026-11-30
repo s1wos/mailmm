@@ -773,6 +773,71 @@ test('a permanent mailbox owner can save and cancel a forwarding address while s
     }
 })
 
+test('two owner sessions move and restore the same letter across the public reader and trash', async ({ browser, page, stack }) => {
+    await login(page, stack.url, stack.admin)
+    await page.goto(stack.url + '/admin/mailboxes')
+    await page.getByLabel('Имя до @').fill('trash-owner')
+    await page.getByRole('button', { name: 'Создать ящик' }).click()
+    const credentials = page.locator('.credentials code')
+    await expect(credentials).toHaveCount(2)
+    const [email, password] = await credentials.allTextContents()
+    const home = await browser.newPage()
+    const panel = await browser.newPage()
+    try {
+        await Promise.all([home, panel].map(tab => login(tab, stack.url, { email, password })))
+        const subject = 'Receipt with original attachment'
+        const bytes = Buffer.from([0, 254, 255, 1, 10, 13])
+        const imageUrl = 'https://sender.example.test/receipt-pixel.gif'
+        const pixel = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')
+        await deliver(stack.smtp, email, { subject, html: `<p>Receipt <img src="${imageUrl}"></p>`,
+            attachments: [{ filename: 'original.bin', content: bytes }] })
+        const row = "SELECT id, received_at FROM messages WHERE recipient = :'recipient' AND subject = :'subject'"
+        const original = () => stack.sql(row, ['-At', '-v', 'recipient=' + email, '-v', 'subject=' + subject]).trim()
+        await expect.poll(original).not.toBe('')
+        const before = original()
+        const id = before.split('|')[0]
+        stack.seedInbox(email, 32, 'Later letter')
+        await openRealtimeMailbox(home, stack.url)
+        await home.getByRole('button', { name: 'Показать ещё' }).click()
+        const entry = home.getByRole('button', { name: new RegExp(subject) })
+        await entry.click()
+        await panel.goto(stack.url + '/admin?folder=trash')
+        const count = panel.locator('.mail-card .count')
+        await expect(count).toHaveText('0')
+        await home.getByRole('button', { name: 'В корзину' }).click()
+        await expect(count).toHaveText('1', { timeout: 15_000 })
+        await expect(entry).toHaveCount(0)
+        const trashed = panel.getByRole('link', { name: new RegExp(subject) })
+        await trashed.click()
+        await expect(panel).toHaveURL(new RegExp('/admin/messages/' + id + '\\?'))
+        expect(await downloadBytes(panel, 'original.bin')).toEqual(bytes)
+        const detailUrl = stack.url + '/api/messages/' + id
+        const trashedResponse = await home.request.get(detailUrl)
+        await expect(trashedResponse).toBeOK()
+        const { data: saved } = await trashedResponse.json()
+        cacheTestImage(stack, imageUrl, 'image/gif', pixel)
+        const imagePath = saved.html_preview.match(/\/mail-images\/\d+\/[A-Za-z0-9_-]+/)[0]
+        const image = await panel.request.get(stack.url + imagePath)
+        expect(image.ok()).toBe(true)
+        expect(await image.body()).toEqual(pixel)
+        await panel.getByRole('button', { name: 'Восстановить' }).click()
+        await expect(entry).toBeVisible({ timeout: 15_000 })
+        await panel.getByRole('link', { name: 'К списку писем' }).click()
+        await expect(panel).toHaveURL(stack.url + '/admin?folder=trash')
+        await expect(count).toHaveText('0')
+        // Inspect the restored letter as the reader opens it, without issuing a duplicate read.
+        const [restoredResponse] = await Promise.all([
+            home.waitForResponse(response => response.url() === detailUrl && response.ok()),
+            entry.click(),
+        ])
+        expect(await downloadBytes(home, 'original.bin')).toEqual(bytes)
+        expect((await restoredResponse.json()).data).toMatchObject({ id: saved.id, received_at: saved.received_at })
+        expect(original()).toBe(before)
+    } finally {
+        await Promise.all([home.close(), panel.close()])
+    }
+})
+
 test('a permanent mailbox owner is limited and their open letter disappears after a password reset', async ({ browser, page, stack }) => {
     const ownerContext = await browser.newContext()
     const renewedContext = await browser.newContext()

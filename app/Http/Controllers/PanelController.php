@@ -74,7 +74,8 @@ class PanelController extends Controller
             'serverTime' => now()->toISOString(),
             'recipient' => $recipient,
             'forwarding' => ForwardingRules::forPanel($user),
-        ] + PanelArchivePage::for($user, $recipient, $request->integer('page', 1, strict: true), $request->validated('cursor'));
+        ] + PanelArchivePage::for($user, $recipient, $request->integer('page', 1, strict: true), $request->validated('cursor'),
+            $user->is_admin ? 'inbox' : ($request->validated('folder') ?? 'inbox'));
     }
 
     public function mailboxes(PanelMailboxesRequest $request): View|JsonResponse
@@ -225,6 +226,10 @@ class PanelController extends Controller
         $overview = $admin && $request->query('from') === 'overview';
         $activeSection = $admin && ! $overview ? 'panel.archive' : 'panel.index';
         $parameters = [];
+        $state = PanelMessages::folderState($request->user(), $letter->id);
+        if (! $admin && $request->validated('folder') === 'trash') {
+            $parameters['folder'] = 'trash';
+        }
         $recipient = $request->validated('recipient');
         if ($admin && ! $overview && $recipient !== null && $recipient !== '') {
             $parameters['recipient'] = $recipient;
@@ -240,7 +245,7 @@ class PanelController extends Controller
             $attachments[] = ['filename' => $file['filename'], 'url' => route('panel.attachment', [$letter->id, $index], false)];
         }
 
-        return [
+        return $state + [
             'serverTime' => now()->toISOString(),
             'letter' => $letter->panelSummary() + [
                 'body_text' => $letter->readableBody(),

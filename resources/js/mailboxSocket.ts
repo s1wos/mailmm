@@ -1,6 +1,6 @@
 import type { MessagePage } from './model/types'
 
-export type CheckReason = 'manual' | 'auto'
+export type CheckReason = 'manual' | 'auto' | 'folder'
 export interface SocketReply {
     requestId: string
     mailboxId: number
@@ -15,7 +15,7 @@ export interface SocketReply {
 export interface InboxSocket {
     mailboxId: number
     active: boolean
-    check(snapshot: string | null, reason: CheckReason, deliveryId?: number, delta?: boolean): Promise<SocketReply>
+    check(snapshot: string | null, reason: CheckReason, deliveryId?: number, delta?: boolean, folderRevision?: number): Promise<SocketReply>
     page(continuation: string): Promise<SocketReply>
 }
 
@@ -56,8 +56,8 @@ export class MailboxSocket implements InboxSocket {
         this.send = send
     }
 
-    check(snapshot: string | null, reason: CheckReason, deliveryId?: number, delta?: boolean) {
-        return this.request('mailbox.check', { snapshot, reason, deliveryId, ...(delta && { delta }) })
+    check(snapshot: string | null, reason: CheckReason, deliveryId?: number, delta?: boolean, folderRevision?: number) {
+        return this.request('mailbox.check', { snapshot, reason, deliveryId, folderRevision, ...(delta && { delta }) })
     }
 
     page(continuation: string) {

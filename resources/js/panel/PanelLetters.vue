@@ -16,7 +16,7 @@ defineProps<{
 <template>
     <div v-if="!letters.length" class="empty-state">
         <strong class="icon-heading"><PanelIcon name="inbox" /> {{ emptyLabel ?? 'Писем пока нет' }}</strong>
-        <p>{{ emptyHint }}</p>
+        <p v-if="emptyHint">{{ emptyHint }}</p>
     </div>
     <div v-else class="letter-table">
         <div class="table-head mail-grid" :class="{ 'owner-grid': !isAdmin }" aria-hidden="true">

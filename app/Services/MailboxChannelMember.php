@@ -19,7 +19,9 @@ class MailboxChannelMember extends ChannelConnection
 
     private bool $checkingBroadcast = false;
 
-    private ?string $latestDelivery = null;
+    private array $pendingNotifications = [];
+
+    private int $latestFolderRevision = 0;
 
     private ?string $revocation = null;
 
@@ -52,7 +54,8 @@ class MailboxChannelMember extends ChannelConnection
         if (! $this->confirmed) {
             return;
         }
-        $event = json_decode($message, true)['event'] ?? null;
+        $frame = json_decode($message, true);
+        $event = $frame['event'] ?? null;
         if ($this->awaitingRevocation) {
             if ($event === 'mailbox.access-revoked') {
                 $this->denyBroadcast($message);
@@ -64,7 +67,15 @@ class MailboxChannelMember extends ChannelConnection
             $this->checkingAccessChange = true;
             $this->revocation = $message;
         } elseif ($event === 'message.received') {
-            $this->latestDelivery = $message;
+            $this->pendingNotifications[$event] = $message;
+        } elseif ($event === 'mailbox.folder-changed') {
+            $data = $frame['data'] ?? null;
+            $revision = (is_string($data) ? json_decode($data, true) : $data)['reset_revision'] ?? null;
+            if (! is_int($revision) || $revision <= $this->latestFolderRevision) {
+                return;
+            }
+            $this->latestFolderRevision = $revision;
+            $this->pendingNotifications[$event] = $message;
         } else {
             $this->check(function (bool $authorized) use ($message) {
                 if ($authorized) {
@@ -84,10 +95,11 @@ class MailboxChannelMember extends ChannelConnection
     private function flushBroadcast(): void
     {
         $this->checkingBroadcast = true;
-        $delivery = $this->latestDelivery;
+        $notifications = $this->pendingNotifications;
+        $this->pendingNotifications = [];
         $revocation = $this->revocation;
-        $this->latestDelivery = $this->revocation = null;
-        $this->check(function (bool $authorized) use ($delivery, $revocation) {
+        $this->revocation = null;
+        $this->check(function (bool $authorized) use ($notifications, $revocation) {
             $this->checkingBroadcast = false;
             if (! $authorized) {
                 $this->denyBroadcast($revocation ?? $this->revocation);
@@ -101,11 +113,13 @@ class MailboxChannelMember extends ChannelConnection
                 $reply?->__invoke();
             }
             if ($this->revocation !== null) {
-                $this->latestDelivery ??= $delivery;
-            } elseif ($delivery !== null) {
-                parent::send($delivery);
+                $this->pendingNotifications += $notifications;
+            } else {
+                foreach ($notifications as $notification) {
+                    parent::send($notification);
+                }
             }
-            if ($this->latestDelivery !== null || $this->revocation !== null) {
+            if ($this->pendingNotifications || $this->revocation !== null) {
                 $this->flushBroadcast();
             }
         });
@@ -113,7 +127,8 @@ class MailboxChannelMember extends ChannelConnection
 
     private function denyBroadcast(?string $revocation): void
     {
-        $this->latestDelivery = $this->revocation = null;
+        $this->pendingNotifications = [];
+        $this->revocation = null;
         if ($revocation !== null || $this->expired()) {
             $this->currentChannel()?->unsubscribe($this->connection);
             if ($revocation !== null) {

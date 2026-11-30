@@ -45,6 +45,9 @@ class RateLimited extends Error {
         this.retryDelay = Number.isFinite(delay) && delay <= 2_147_483_647 ? Math.max(0, delay) : null
     }
 }
+class InboxReset extends Error {
+    constructor() { super('Список писем изменился. Обновите входящие.') }
+}
 
 class MailboxChanged extends Error {
     constructor() { super('В другой вкладке уже выбран новый адрес.') }
@@ -67,6 +70,7 @@ async function checkResponse(response: Response) {
                 ?? 'Проверьте доступные домены и форматы.', body?.options)
         }
         if (response.status === 404) throw new MessageMissing()
+        if (response.status === 409 && body?.code === 'inbox_reset_required') throw new InboxReset()
         if (response.status === 409) throw new MailboxChanged()
         if (response.status === 429) {
             if (body?.code === 'guest_issuance_quota_exceeded') {
@@ -135,6 +139,7 @@ export const useEmailStore = defineStore('email', () => {
     let refreshAgain = false
     let expanded = false
     let inboxSnapshot: string | null = null
+    let folderRevision = 0
     let expiryRecoveryBoundary: ReceiptPosition | null = null
     let detailRequest: AbortController | null = null
     let detailRetry: ReturnType<typeof setTimeout> | undefined
@@ -217,12 +222,12 @@ export const useEmailStore = defineStore('email', () => {
         }
     }
 
-    async function readPage(box: number, cursor?: string, more = false, delta?: { since: string, through?: string }) {
+    async function readPage(box: number, cursor?: string, more = false, range?: { since?: string, through?: string | null }) {
         const path = cursor ? '/api/messages?cursor=' + encodeURIComponent(cursor) : '/api/messages'
         const headers = new Headers()
         if (more) headers.set('X-Mailmm-Action', 'more')
-        if (delta) headers.set('X-Inbox-Since', delta.since)
-        if (delta?.through) headers.set('X-Inbox-Until', delta.through)
+        if (range?.since) headers.set('X-Inbox-Since', range.since)
+        if (range?.through) headers.set('X-Inbox-Until', range.through)
         const response = await request(path, { headers })
         if (response.headers.get('X-Mailbox-Id') !== String(box)) return null
         return { page: await response.json() as MessagePage, snapshot: response.headers.get('X-Inbox-Snapshot') }
@@ -256,7 +261,7 @@ export const useEmailStore = defineStore('email', () => {
             const response = await request('/api/messages/' + id, { signal: controller.signal })
             const payload: { data: EmailMessage } = await response.json()
             if (controller !== detailRequest) return
-            if (response.headers.get('X-Mailbox-Id') !== String(box) || payload.data.id !== id) {
+            if (response.headers.get('X-Mailbox-Id') !== String(box) || payload.data.id !== id || payload.data.folder === 'trash') {
                 closeMessage()
                 await refresh({ afterPending: true })
                 return
@@ -288,19 +293,21 @@ export const useEmailStore = defineStore('email', () => {
     function loadMore() {
         if (pendingMore) return pendingMore
         if (loading.value || rotating.value || checkingSocket.value) return Promise.resolve()
+        if (folderRevision > 0 && !inboxSnapshot) return refresh()
         pendingMore = appendPage().finally(() => { pendingMore = null })
         return pendingMore
     }
 
     async function appendPage() {
+        const version = revision
         const cursor = nextCursor.value
         const box = mailbox.value?.id
         if (!cursor || !box || loadingMore.value) return
         loadingMore.value = true
         moreError.value = ''
         try {
-            const result = await readPage(box, cursor, true)
-            if (mailbox.value?.id !== box || cursor !== nextCursor.value) return
+            const result = await readPage(box, cursor, true, { through: inboxSnapshot })
+            if (version !== revision || mailbox.value?.id !== box || cursor !== nextCursor.value) return
             if (!result) {
                 clear()
                 void refresh({ afterPending: true })
@@ -315,7 +322,11 @@ export const useEmailStore = defineStore('email', () => {
                 expiryRecoveryBoundary = { id: tail.id, received_at: tail.received_at }
             }
         } catch (cause) {
-            if (mailbox.value?.id === box) moreError.value = describe(cause)
+            if (version !== revision || mailbox.value?.id !== box) return
+            if (cause instanceof InboxReset) {
+                inboxSnapshot = null
+                void refresh({ afterPending: true })
+            } else moreError.value = describe(cause)
         } finally {
             if (mailbox.value?.id === box) loadingMore.value = false
         }
@@ -329,6 +340,7 @@ export const useEmailStore = defineStore('email', () => {
         closeMessage()
         expanded = false
         inboxSnapshot = null
+        folderRevision = 0
         expiryRecoveryBoundary = null
         nextCursor.value = null
         loadingMore.value = false
@@ -354,6 +366,27 @@ export const useEmailStore = defineStore('email', () => {
         optionsError.value = ''
         optionsLoading.value = false
         refreshAgain = false
+    }
+
+    function folderChanged(epoch: number) {
+        if (epoch <= folderRevision) return false
+        folderRevision = epoch
+        revision++
+        inboxSnapshot = null
+        return true
+    }
+
+    async function rereadFolder() {
+        revision++
+        inboxSnapshot = null
+        await refresh({ afterPending: true })
+        return !error.value && inboxSnapshot !== null
+    }
+
+    function confirmFolder(epoch?: number) {
+        if (epoch === undefined) return
+        folderRevision = Math.max(folderRevision, epoch)
+        if (detail.value?.can_manage_trash) detail.value.reset_revision = epoch
     }
 
     function expire(now: number) {
@@ -483,14 +516,16 @@ export const useEmailStore = defineStore('email', () => {
                 if (rows) applyDelta(rows, through, anchoredNow())
                 applied = rows !== null
             } else {
-                applied = await applyPages(first?.snapshot ?? snapshot, first?.page ?? null,
-                    async cursor => (await readPage(data.id, cursor))?.page ?? null, () => version === revision)
+                const through = first?.snapshot ?? snapshot
+                applied = await applyPages(through, first?.page ?? null,
+                    async cursor => (await readPage(data.id, cursor, false, { through }))?.page ?? null, () => version === revision)
                 if (version !== revision) return
             }
             if (!applied) {
                 clear()
                 continue
             }
+            confirmFolder(first?.page.meta.reset_revision)
             checkedAt.value = Date.now()
             error.value = ''
             return
@@ -498,10 +533,10 @@ export const useEmailStore = defineStore('email', () => {
         throw new Error('Адрес изменился. Проверьте почту ещё раз.')
     }
 
-    function checkSocket(socket: InboxSocket, reason: CheckReason, deliveryId?: number): Promise<boolean> {
+    function checkSocket(socket: InboxSocket, reason: CheckReason, deliveryId?: number, folder?: number): Promise<boolean> {
         if (!socket.active || rotating.value || socketMailboxId.value !== socket.mailboxId) return Promise.resolve(false)
         if (pendingSocket) {
-            return pendingSocket.catch(() => false).then(() => checkSocket(socket, reason, deliveryId))
+            return pendingSocket.catch(() => false).then(() => checkSocket(socket, reason, deliveryId, folder))
         }
         const version = revision
         const current = () => version === revision && socket.active && socketMailboxId.value === socket.mailboxId
@@ -513,7 +548,7 @@ export const useEmailStore = defineStore('email', () => {
             try {
                 const since = inboxSnapshot
                 const delta = expanded && since !== null
-                let reply = await socket.check(since, reason, deliveryId, delta)
+                let reply = await socket.check(since, reason, deliveryId, delta, folder)
                 if (!current()) return false
                 const snapshot = reply.snapshot
                 if (reply.mailboxId !== socket.mailboxId) throw new SocketError('invalid_request')
@@ -540,6 +575,7 @@ export const useEmailStore = defineStore('email', () => {
                     } else if (!await applyPages(snapshot, first, nextPage, current) || !current()) {
                         return false
                     }
+                    confirmFolder(first.meta.reset_revision)
                 }
                 if (suspendedMailbox.value) {
                     mailbox.value = suspendedMailbox.value.address
@@ -554,6 +590,11 @@ export const useEmailStore = defineStore('email', () => {
                 return true
             } catch (cause) {
                 if (!current()) return false
+                if (cause instanceof SocketError && cause.code === 'inbox_reset_required') {
+                    inboxSnapshot = null
+                    await load(version)
+                    return current() && inboxSnapshot !== null
+                }
                 if (cause instanceof SocketError && cause.code === 'access_revoked') revoke(cause)
                 else error.value = describe(cause)
                 throw cause
@@ -575,7 +616,13 @@ export const useEmailStore = defineStore('email', () => {
 
     async function loadCurrent(version: number) {
         try {
-            await load(version)
+            try {
+                await load(version)
+            } catch (cause) {
+                if (!(cause instanceof InboxReset) || version !== revision) throw cause
+                inboxSnapshot = null
+                await load(version)
+            }
         } catch (cause) {
             if (version !== revision) return
             const transient = cause instanceof TypeError || cause instanceof DOMException || cause instanceof ServiceUnavailable
@@ -656,6 +703,6 @@ export const useEmailStore = defineStore('email', () => {
         mailbox, panelUrl, isAdmin, grantExpiresAt, checkSocket, checkingSocket, revoke, suspendAccess, reauthorizing, socketMailboxId,
         messages, nextCursor, loadingMore, moreError, selectedId, detail, detailError, detailFailure,
         checkedAt, loading, rotating, error, rotationError, issuancePaused, bootstrapFailure, serverNow, setClock, refresh, rotate, expire, loadMore, openMessage, closeMessage,
-        domainOptions, optionsLoading, optionsError, loadOptions, resetSession,
+        domainOptions, optionsLoading, optionsError, loadOptions, resetSession, folderChanged, rereadFolder,
     }
 })

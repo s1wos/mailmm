@@ -39,6 +39,7 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
     let autoPending = false
     let autoRunning: MailboxSocket | null = null
     let deliveryId: number | undefined
+    let folderRevision: number | undefined
 
     function available() {
         return mounted && navigator.onLine && !document.hidden
@@ -69,6 +70,7 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
         socket = null
         autoPending = false
         deliveryId = undefined
+        folderRevision = undefined
         clearRetry()
         resetFeedback()
     }
@@ -113,6 +115,7 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
             disconnected() {
                 socket = null
                 deliveryId = undefined
+                folderRevision = undefined
                 state.value = configurationFailed.value ? 'configuration' : 'recovering'
                 resetFeedback()
                 clearRetry()
@@ -132,6 +135,11 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
                 }
             },
             delivery: requestAuto,
+            folderChanged(revision) {
+                if (!store.folderChanged(revision)) return
+                folderRevision = revision
+                requestAuto()
+            },
             revoked: reauthorize,
         })
     }
@@ -148,9 +156,13 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
         autoRunning = current
         autoPending = false
         const delivery = deliveryId
+        const folder = folderRevision
         deliveryId = undefined
+        folderRevision = undefined
         try {
-            const applied = await store.checkSocket(current, 'auto', delivery)
+            const applied = folder === undefined
+                ? await store.checkSocket(current, 'auto', delivery)
+                : await store.checkSocket(current, 'folder', undefined, folder)
             if (socket !== current) return
             if (applied) {
                 attempts = 0
@@ -160,6 +172,7 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
             } else if (store.mailbox?.id === current.mailboxId) {
                 autoPending = true
                 deliveryId ??= delivery
+                folderRevision ??= folder
             }
         } catch (cause) {
             if (socket !== current || !mounted) return
@@ -171,6 +184,7 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
                 if (state.value !== 'ready' || !(cause instanceof SocketError && cause.code === 'rate_limited')) state.value = 'recovering'
                 autoPending = true
                 deliveryId ??= delivery
+                folderRevision ??= folder
                 schedule(() => void drain(), cause instanceof SocketError ? cause.retryAfter * 1000 : 0)
             }
         } finally {
@@ -223,8 +237,12 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
         const restoredDocument = event.type === 'pageshow' && (event as PageTransitionEvent).persisted
         if (!suspended && !needsBootstrap && !restoredDocument) return
         suspended = false
-        if (needsBootstrap) void bootstrap()
-        else if (socket) void drain()
+        if (needsBootstrap) {
+            void bootstrap()
+            return
+        }
+        if (store.mailbox?.can_manage_trash && !autoPending) void store.refresh({ afterPending: true })
+        if (socket) void drain()
         else if (store.socketMailboxId && echo?.connector.connectionStatus() === 'connected' && state.value === 'recovering') {
             attach(store.socketMailboxId)
         }

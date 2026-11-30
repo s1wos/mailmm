@@ -43,6 +43,7 @@ export function subscribeMailbox(echo: EchoConnection, id: number, handlers: {
     disconnected(): void
     denied(status: number): void
     delivery(id: number): void
+    folderChanged(revision: number): void
     revoked(): void
 }) {
     const name = 'mailbox.' + id
@@ -68,6 +69,8 @@ export function subscribeMailbox(echo: EchoConnection, id: number, handlers: {
         handlers.denied(error?.status ?? 0)
     }).listen('.message.received', (event: { id: number }) => {
         if (socket && Number.isSafeInteger(event?.id)) handlers.delivery(event.id)
+    }).listen('.mailbox.folder-changed', (event: { reset_revision: number }) => {
+        if (socket && Number.isSafeInteger(event?.reset_revision) && event.reset_revision > 0) handlers.folderChanged(event.reset_revision)
     }).listen('.mailbox.access-revoked', () => {
         if (socket) handlers.revoked()
     })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import PanelHeading from './PanelHeading.vue'
 import PanelIcon from './PanelIcon.vue'
@@ -15,6 +15,7 @@ const props = defineProps<{ page: ArchivePage, refresh?: 'loading' | 'failed' }>
 defineEmits<{ retry: [], ruleUpdated: [rule: ForwardingRule] }>()
 const router = useRouter()
 const passwordForm = usePanelForm()
+const trash = computed(() => props.page.folder === 'trash')
 const recipient = ref(props.page.recipient)
 watch(() => props.page.recipient, value => { recipient.value = value })
 
@@ -48,7 +49,13 @@ function search() {
     <ForwardingRuleForm v-if="!page.user.is_admin && page.forwarding" :key="page.user.id" :rule="page.forwarding"
         :server-time="page.serverTime" @updated="$emit('ruleUpdated', $event)" @refresh="$emit('retry')" />
     <section class="card mail-card">
-        <div class="card-heading"><h2>Входящие</h2><span v-if="!refresh" class="count">{{ formatCount(page.messages.total) }}</span></div>
+        <div class="card-heading">
+            <h2>{{ trash ? 'Корзина' : 'Входящие' }}</h2>
+            <span v-if="!refresh" class="count">{{ formatCount(page.messages.total) }}</span>
+            <RouterLink v-if="page.can_manage_trash" class="text-action" :to="trash ? '/admin' : '/admin?folder=trash'">
+                {{ trash ? 'Во входящие' : 'Корзина' }}
+            </RouterLink>
+        </div>
         <p v-if="refresh === 'loading'" role="status">Обновляем список писем…</p>
         <p v-if="refresh === 'failed'" role="status">
             Не удалось обновить список писем.
@@ -59,8 +66,8 @@ function search() {
             :letters="page.messages.data"
             :is-admin="page.user.is_admin"
             :list-query="page.listQuery"
-            :empty-label="page.recipient ? 'Для этого адреса писем пока нет' : 'Писем пока нет'"
-            :empty-hint="page.recipient ? 'Проверьте адрес получателя или сбросьте поиск.' : 'Здесь появится входящая почта.'"
+            :empty-label="trash ? 'Корзина пуста' : page.recipient ? 'Для этого адреса писем пока нет' : 'Писем пока нет'"
+            :empty-hint="trash ? '' : page.recipient ? 'Проверьте адрес получателя или сбросьте поиск.' : 'Здесь появится входящая почта.'"
         />
         <PanelPagination v-if="!refresh" :pages="page.messages" label="Страницы писем" />
     </section>

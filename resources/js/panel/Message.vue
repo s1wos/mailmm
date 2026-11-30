@@ -2,13 +2,14 @@
 import { RouterLink, useRouter } from 'vue-router'
 import PanelIcon from './PanelIcon.vue'
 import MessageForwarding from './MessageForwarding.vue'
+import MessageFolderAction from '../components/MessageFolderAction.vue'
 import { formatTimestamp } from './format'
 import type { MessagePage } from './types'
 import { useActionGuard } from '../useActionGuard'
 import PlainMailBody from '../components/PlainMailBody.vue'
 import HtmlMailBody from '../components/HtmlMailBody.vue'
 
-const props = defineProps<{ page: MessagePage }>()
+const props = defineProps<{ page: MessagePage, refreshFolder?: () => Promise<boolean> }>()
 const actions = useActionGuard(() => props.page.user.is_admin)
 const router = useRouter()
 
@@ -35,6 +36,9 @@ function returnToList(event: MouseEvent) {
                 <dd><time :datetime="page.letter.received_at">{{ formatTimestamp(page.letter.received_at) }} UTC</time></dd>
             </div>
         </dl>
+        <MessageFolderAction v-if="page.can_manage_trash && page.folder && page.reset_revision !== undefined && refreshFolder"
+            :key="page.user.id + '-' + page.letter.id" :id="page.letter.id" :folder="page.folder"
+            :revision="page.reset_revision" button-class="button secondary" :refresh="refreshFolder" />
         <HtmlMailBody v-if="page.letter.html_preview" :key="page.letter.id"
             :html="page.letter.html_preview" :plain-text="page.letter.body_text" />
         <div v-else class="message-body"><PlainMailBody :text="page.letter.body_text || 'Текст письма отсутствует.'" /></div>

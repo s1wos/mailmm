@@ -26,12 +26,26 @@ class MessageController extends Controller
 
         $since = $request->header('X-Inbox-Since');
         $through = $request->header('X-Inbox-Until');
-        $snapshot = $email && is_string($since) && strlen($since) <= 100 && ($cursor === null || $through !== null)
-            ? ($through ?? $inbox->snapshot($email)) : null;
-        $delta = is_string($snapshot) && strlen($snapshot) <= 100 ? $inbox->delta($email, $since, $snapshot, $cursor) : null;
-        abort_if($through !== null && $delta === null, 422);
-        $response = response()->json($delta ?? $inbox->page($email, $cursor))
-            ->header('X-Mailbox-Id', (string) ($email?->id ?? 0));
+        $current = $email ? $inbox->snapshot($email) : null;
+        if ($through !== null && (! $email || strlen($through) > 100 || ! $inbox->sameReset($email, $through, $current))) {
+            return response()->json(['code' => 'inbox_reset_required'], 409);
+        }
+        $snapshot = $through ?? $current;
+        $delta = $email && is_string($since) && strlen($since) <= 100 && ($cursor === null || $through !== null)
+            ? $inbox->delta($email, $since, $snapshot, $cursor) : null;
+        abort_if($through !== null && $since !== null && $delta === null, 422);
+        $page = $delta ?? $inbox->page($email, $cursor);
+        $owner = $email && $email->owner_user_id !== null && $email->expires_at === null;
+        if ($email && ($owner || $through !== null)) {
+            $reset = (int) explode('/', $snapshot)[3];
+            if ($reset !== $inbox->resetRevision($email)) {
+                return response()->json(['code' => 'inbox_reset_required'], 409);
+            }
+            if ($owner) {
+                $page['meta']['reset_revision'] = $reset;
+            }
+        }
+        $response = response()->json($page)->header('X-Mailbox-Id', (string) ($email?->id ?? 0));
 
         return $snapshot === null ? $response : $response->header('X-Inbox-Snapshot', $snapshot);
     }

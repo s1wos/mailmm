@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use App\Models\Message;
 use App\Services\ForwardingRequests;
+use App\Services\PanelMessages;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -16,7 +17,7 @@ class MessageResource extends JsonResource
         $plainAlternatives = [];
         $html = $this->resource->htmlPreview($plainAlternatives);
 
-        return [
+        return PanelMessages::folderState($owner, $this->id) + [
             'id' => $this->id,
             'from' => $this->from,
             'subject' => $this->subject,

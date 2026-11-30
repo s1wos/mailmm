@@ -25,7 +25,7 @@ class MailboxSocketHandler
     {
         $frame = json_decode($event->message, true);
         $name = $frame['event'] ?? null;
-        if (! in_array($name, ['pusher_internal:subscription_succeeded', 'message.received', 'mailbox.access-revoked'], true)) {
+        if (! in_array($name, ['pusher_internal:subscription_succeeded', 'message.received', 'mailbox.folder-changed', 'mailbox.access-revoked'], true)) {
             return;
         }
         $member = $this->member($event->connection, $frame['channel'] ?? null);
@@ -40,15 +40,22 @@ class MailboxSocketHandler
                 return;
             }
             $joined = $this->joined[$event->connection] ?? [];
-            $this->subscriptions[$member] = ['subscribed' => ! isset($joined[$grant]), 'deliveries' => [], 'seen' => [], 'pending' => false];
+            $this->subscriptions[$member] = ['subscribed' => ! isset($joined[$grant]), 'deliveries' => [],
+                'latestFolderRevision' => 0, 'folderCheckAvailable' => false, 'seen' => [], 'pending' => false];
             $joined[$grant] = true;
             $this->joined[$event->connection] = array_slice($joined, -64, null, true);
         } elseif (isset($this->subscriptions[$member])) {
             $data = $frame['data'] ?? [];
-            $delivery = is_string($data) ? json_decode($data, true) : $data;
-            if (is_int($delivery['id'] ?? null)) {
+            $payload = is_string($data) ? json_decode($data, true) : $data;
+            if ($name === 'mailbox.folder-changed') {
+                $revision = $payload['reset_revision'] ?? null;
+                if (is_int($revision) && $revision > $this->subscriptions[$member]['latestFolderRevision']) {
+                    $this->subscriptions[$member]['latestFolderRevision'] = $revision;
+                    $this->subscriptions[$member]['folderCheckAvailable'] = true;
+                }
+            } elseif (is_int($payload['id'] ?? null)) {
                 $ids = $this->subscriptions[$member]['deliveries'];
-                $ids[$delivery['id']] = true;
+                $ids[$payload['id']] = true;
                 $this->subscriptions[$member]['deliveries'] = array_slice($ids, -64, null, true);
             }
         }
@@ -88,9 +95,16 @@ class MailboxSocketHandler
         $state['pending'] = true;
         $automatic = false;
         $delivery = null;
+        $folderRevision = null;
         if ($command === 'mailbox.check' && $data['reason'] !== 'manual') {
             $delivery = $data['deliveryId'] ?? null;
-            if ($delivery && isset($state['deliveries'][$delivery])) {
+            $folderRevision = $data['folderRevision'] ?? null;
+            if ($folderRevision !== null) {
+                if ($state['folderCheckAvailable'] && $state['latestFolderRevision'] === $folderRevision) {
+                    $state['folderCheckAvailable'] = false;
+                    $automatic = true;
+                }
+            } elseif ($delivery && isset($state['deliveries'][$delivery])) {
                 unset($state['deliveries'][$delivery]);
                 $automatic = true;
             } elseif ($state['subscribed'] && ! $delivery) {
@@ -98,10 +112,10 @@ class MailboxSocketHandler
                 $automatic = true;
             }
         }
-        $fields = array_intersect_key($data, array_flip(['reason', 'snapshot', 'requestId', 'continuation', 'deliveryId', 'delta']));
+        $fields = array_intersect_key($data, array_flip(['reason', 'snapshot', 'requestId', 'continuation', 'deliveryId', 'folderRevision', 'delta']));
         $job = ['command' => $command, 'data' => $fields, 'socket' => $connection->id(), 'channel' => $channel,
             'grant' => $member->data('grant'), 'automatic' => $automatic];
-        $reply = function (array $result) use ($connection, $channel, $id, $member, $automatic, $delivery) {
+        $reply = function (array $result) use ($connection, $channel, $id, $member, $automatic, $delivery, $folderRevision) {
             if (! isset($this->subscriptions[$member]) || $this->member($connection, $channel) !== $member) {
                 return;
             }
@@ -112,7 +126,11 @@ class MailboxSocketHandler
                 return;
             }
             if ($automatic && in_array($result['code'] ?? null, ['busy', 'timeout', 'unavailable'], true)) {
-                if ($delivery) {
+                if ($folderRevision !== null) {
+                    if ($this->subscriptions[$member]['latestFolderRevision'] === $folderRevision) {
+                        $this->subscriptions[$member]['folderCheckAvailable'] = true;
+                    }
+                } elseif ($delivery) {
                     $this->subscriptions[$member]['deliveries'][$delivery] = true;
                 } else {
                     $this->subscriptions[$member]['subscribed'] = true;

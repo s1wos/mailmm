@@ -26,7 +26,7 @@ class MailboxPageRequest extends FormRequest
             $encoded = $validator->getData()['cursor'] ?? null;
             if ($encoded !== null && $validator->errors()->isEmpty()) {
                 $cursor = Cursor::fromEncoded($encoded);
-                $rules = MailboxCursor::rules($this->hasHeader('X-Inbox-Until'));
+                $rules = MailboxCursor::rules($this->hasHeader('X-Inbox-Until') && $this->hasHeader('X-Inbox-Since'));
                 $validator->errors()->merge(ValidatorFactory::make($cursor?->toArray() ?? [], $rules)->errors());
             }
         }];

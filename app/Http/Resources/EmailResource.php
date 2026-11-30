@@ -21,6 +21,10 @@ class EmailResource extends JsonResource
 
     public function toArray(Request $request): array
     {
-        return ['id' => $this->id, 'email' => $this->email, 'expires_at' => $this->expires_at?->toISOString()];
+        $user = $request->user();
+
+        return ['id' => $this->id, 'email' => $this->email, 'expires_at' => $this->expires_at?->toISOString(),
+            'can_manage_trash' => $user && ! $user->is_admin && $this->owner_user_id === $user->id
+                && $this->expires_at === null && $this->closed_at === null];
     }
 }

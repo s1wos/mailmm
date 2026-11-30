@@ -26,7 +26,8 @@ class LimitRepeatedAction
             'letter' => (string) (int) $request->route('message'),
             'page' => $this->pageKey($request),
             'panel' => $request->route('message') !== null
-                ? 'letter:'.(int) $request->route('message') : 'inbox:'.max(1, $request->integer('page', 1)),
+                ? 'letter:'.(int) $request->route('message')
+                : ($request->query('folder') === 'trash' ? 'trash:' : 'inbox:').max(1, $request->integer('page', 1)),
             default => '',
         };
         if ($request->user() === null && in_array($action, ['letter', 'page'], true)) {

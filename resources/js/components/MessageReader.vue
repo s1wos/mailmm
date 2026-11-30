@@ -4,6 +4,7 @@ import { ArrowLeft, Copy, Download, Forward, Paperclip } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 import type { EmailMessage, MessageSummary } from '../model/types'
 import MailboxWarning from './MailboxWarning.vue'
+import MessageFolderAction from './MessageFolderAction.vue'
 import PlainMailBody from './PlainMailBody.vue'
 import HtmlMailBody from './HtmlMailBody.vue'
 import { useEmailStore } from '../stores/emailStore'
@@ -60,6 +61,9 @@ function fileSize(size: number) {
             <dt>От кого</dt><dd>{{ (message?.from ?? summary.from) || 'Отправитель не указан' }}</dd>
             <dt>Получено</dt><dd><time :datetime="summary.received_at">{{ date.format(new Date(summary.received_at)) }}</time></dd>
         </dl>
+        <MessageFolderAction v-if="message?.can_manage_trash && message.reset_revision !== undefined && message.folder === 'inbox'"
+            :key="message.id" :id="message.id" :folder="message.folder" :revision="message.reset_revision"
+            button-class="btn neutral-btn" :refresh="mailbox.rereadFolder" />
         <div v-if="code" class="verification-code">
             <strong ref="codeText" dir="ltr">{{ code }}</strong>
             <button type="button" class="text-btn" :aria-disabled="copyBlocked || undefined" @click="copyCode">

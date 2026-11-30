@@ -70,6 +70,12 @@ class MailboxSocketRead
         if (! $this->grants->resolve($job['grant'], $job['socket'], $job['channel'])) {
             return ['requestId' => $data['requestId'], 'code' => 'access_revoked'];
         }
+        if (! MailboxInbox::sameReset($mailbox, $snapshot, $this->inbox->snapshot($mailbox))) {
+            return $response + ['code' => 'inbox_reset_required'];
+        }
+        if ($mailbox->owner_user_id !== null && $mailbox->expires_at === null) {
+            $page['meta']['reset_revision'] = (int) explode('/', $snapshot)[3];
+        }
         $next = $page['meta']['next_cursor'];
         $token = $next ? MailboxSocketContinuation::issue($job['grant'], $snapshot, $next, $deltaSince) : null;
 

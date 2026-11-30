@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Email;
 use App\Models\Message;
+use Illuminate\Database\Eloquent\Builder as MessageQuery;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Pagination\Cursor;
 use Illuminate\Support\Carbon;
@@ -15,12 +16,26 @@ class MailboxInbox
 
     public function snapshot(Email $mailbox): string
     {
-        $oldest = $mailbox->messages()->retained()->toBase()
+        $oldest = $this->messages($mailbox)->toBase()
             ->orderBy('received_at')->limit(1)->select('received_at');
-        $inbox = DB::table('mailbox_inbox_states')->where('email_id', $mailbox->id)
+        $inbox = DB::table('emails')->leftJoin('mailbox_inbox_states', 'emails.id', '=', 'email_id')->where('emails.id', $mailbox->id)
             ->select(['revision', 'reset_revision'])->selectSub($oldest, 'oldest')->first();
 
         return 'v1/'.$mailbox->id.'/'.($inbox->revision ?? 0).'/'.($inbox->reset_revision ?? 0).'/'.($inbox->oldest ?? '-');
+    }
+
+    public static function sameReset(Email $mailbox, string $first, string $current): bool
+    {
+        $from = explode('/', $first);
+        $now = explode('/', $current);
+
+        return count($from) === 5 && count($now) === 5 && $from[0] === 'v1' && $now[0] === 'v1'
+            && $from[1] === (string) $mailbox->id && $now[1] === $from[1] && $from[3] === $now[3];
+    }
+
+    public function resetRevision(Email $mailbox): int
+    {
+        return (int) DB::table('mailbox_inbox_states')->where('email_id', $mailbox->id)->value('reset_revision');
     }
 
     public function delta(Email $mailbox, string $since, string $snapshot, ?Cursor $cursor = null, bool $socketPreview = false): ?array
@@ -63,7 +78,7 @@ class MailboxInbox
 
     private function headers(Email $mailbox, bool $socketPreview): Builder
     {
-        $query = $mailbox->messages()->retained()->toBase()
+        $query = $this->messages($mailbox)->toBase()
             ->select(['id', 'received_at'])
             ->selectRaw('COALESCE(json_array_length(attachments), 0) > 0 AS has_attachments');
         foreach (['from', 'subject'] as $field) {
@@ -76,6 +91,14 @@ class MailboxInbox
         }
 
         return $query;
+    }
+
+    private function messages(Email $mailbox): MessageQuery
+    {
+        $query = Message::retained()->where('email_id', $mailbox->id);
+
+        return $mailbox->owner_user_id !== null && $mailbox->expires_at === null
+            ? $query->inOwnerFolder($mailbox->owner_user_id, 'inbox') : $query;
     }
 
     private function summary(object $row): array

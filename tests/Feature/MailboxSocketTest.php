@@ -684,6 +684,70 @@ class MailboxSocketTest extends TestCase
         $this->assertSame('access_revoked', $this->read($context)['code']);
     }
 
+    public function test_folder_change_invalidates_both_full_and_delta_continuations(): void
+    {
+        $owner = User::factory()->create();
+        $mailbox = Email::create(['email' => 'folders@test.invalid', 'owner_user_id' => $owner->id]);
+        $this->actingAs($owner)->withSession([Auth::guard()->getName() => $owner->id]);
+        $this->withCookie(config('session.cookie'), app('session')->getId());
+        $grant = $this->grant($mailbox->id);
+        $baseline = $this->read($grant)['snapshot'];
+        foreach (range(1, 32) as $day) {
+            $letter = $mailbox->messages()->create(['recipient' => $mailbox->email, 'from' => 'sender', 'received_at' => now()->subDays($day)]);
+        }
+        $this->travel(6)->seconds();
+        $full = $this->read($grant);
+        $this->travel(6)->seconds();
+        $delta = $this->read($grant, ['snapshot' => $baseline, 'delta' => true]);
+        $this->assertTrue($delta['page']['meta']['delta']);
+        $this->putJson('/api/messages/'.$letter->id.'/trash', ['expected_reset_revision' => 0])->assertOk();
+        foreach ([$full, $delta] as $old) {
+            $stale = $this->read($grant, ['continuation' => $old['continuation']], 'mailbox.page');
+            $this->assertSame('inbox_reset_required', $stale['code'] ?? null);
+            $this->assertArrayNotHasKey('page', $stale);
+        }
+        $this->travel(6)->seconds();
+        $fresh = $this->read($grant, ['snapshot' => $full['snapshot'], 'delta' => true]);
+        $this->assertArrayNotHasKey('delta', $fresh['page']['meta']);
+        $last = $this->read($grant, ['continuation' => $fresh['continuation']], 'mailbox.page');
+        $this->assertCount(1, $last['page']['data']);
+        $this->assertNotEquals($letter->id, $last['page']['data'][0]['id']);
+    }
+
+    public function test_a_confirmed_folder_event_allows_one_automatic_read_and_checks_current_access(): void
+    {
+        $app = $this->startReverb();
+        $owner = User::factory()->create();
+        $mailbox = Email::create(['email' => 'folder-event@test.invalid', 'owner_user_id' => $owner->id]);
+        $this->actingAs($owner)->withSession([Auth::guard()->getName() => $owner->id]);
+        $this->withCookie(config('session.cookie'), app('session')->getId());
+        $channel = 'private-mailbox.'.$mailbox->id;
+        [$wire, $connection] = $this->subscribe($app, $channel);
+        $check = function (string $id, array $fields) use ($connection, $channel, $wire) {
+            app(Server::class)->message($connection, json_encode([
+                'event' => 'mailbox.check', 'channel' => $channel, 'data' => ['requestId' => $id] + $fields,
+            ]));
+
+            return end($wire->frames);
+        };
+        $broadcast = fn (int $revision) => EventDispatcher::dispatchSynchronously($app, [
+            'event' => 'mailbox.folder-changed', 'channel' => $channel, 'data' => json_encode(['reset_revision' => $revision]),
+        ]);
+        $folder = ['reason' => 'folder', 'folderRevision' => 9];
+        $this->assertSame('mailbox.checked', $check('manual', ['reason' => 'manual'])['event']);
+        $this->assertSame('rate_limited', $check('before-event', $folder)['data']['code']);
+        $broadcast(9);
+        $this->assertSame('mailbox.folder-changed', end($wire->frames)['event']);
+        $this->assertSame('mailbox.checked', $check('after-event', $folder)['event']);
+        $broadcast(9);
+        $this->assertSame('rate_limited', $check('duplicate', $folder)['data']['code']);
+        $owner->forceFill(['password' => 'replacement-password'])->save();
+        $wire->frames = [];
+        $broadcast(10);
+        $this->assertSame([], $wire->frames);
+        app(Server::class)->close($connection);
+    }
+
     public function test_admin_exemption_uses_current_credentials_and_role(): void
     {
         $admin = User::factory()->create(['is_admin' => true]);
