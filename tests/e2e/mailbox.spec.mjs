@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { get } from 'node:http'
+import { buffer } from 'node:stream/consumers'
+import { gunzipSync } from 'node:zlib'
 import { expect } from '@playwright/test'
 import { expectRealtimeMailbox, openRealtimeMailbox, test } from './stack.mjs'
 
@@ -78,6 +82,68 @@ async function login(page, url, credentials) {
     await page.getByRole('button', { name: 'Войти' }).click()
     await expect(page.getByRole('link', { name: 'Открыть почту' }).first()).toBeVisible({ timeout: 15_000 })
 }
+
+test('client navigation keeps public page metadata in sync with direct visits and clears it in the panel', async ({ page, browser, stack }) => {
+    const serverPage = await browser.newPage({ javaScriptEnabled: false })
+    const canonical = 'link[rel="canonical"]'
+    const description = 'meta[name="description"]'
+    async function expectPublic(path) {
+        await serverPage.goto(stack.url + path)
+        await expect(page.locator(canonical)).toHaveCount(1)
+        await expect(page.locator(description)).toHaveCount(1)
+        await expect(page.locator(canonical)).toHaveAttribute('href', await serverPage.locator(canonical).getAttribute('href'))
+        await expect(page.locator(description)).toHaveAttribute('content', await serverPage.locator(description).getAttribute('content'))
+        await expect(page).toHaveTitle(await serverPage.title())
+        await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'index,follow')
+    }
+    try {
+        await login(page, stack.url, stack.admin)
+        await page.getByRole('link', { name: 'Открыть почту' }).first().click()
+        await expectPublic('/')
+        await page.getByRole('navigation', { name: 'Основная навигация' }).getByRole('link', { name: 'Помощь' }).click()
+        await expectPublic('/help')
+        await page.getByRole('navigation', { name: 'Основная навигация' }).getByRole('link', { name: 'О сервисе' }).click()
+        await expectPublic('/about')
+        await page.getByRole('link', { name: 'Почта', exact: true }).click()
+        await page.getByRole('link', { name: 'Вернуться в панель' }).click()
+        await expect(page.locator(canonical)).toHaveCount(0)
+        await expect(page.locator(description)).toHaveCount(0)
+        await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex')
+        await page.goBack()
+        await expectPublic('/')
+        await page.goto(stack.url + '/help?ref=mail#main')
+        await expect(page.getByRole('navigation', { name: 'Основная навигация' })).toBeVisible()
+        await expectPublic('/help')
+    } finally {
+        await serverPage.close()
+    }
+})
+
+test('the fingerprinted entry script is compressed and cached independently of the page', async ({ page, stack }) => {
+    const html = await page.goto(stack.url + '/about')
+    const src = await page.locator('script[type="module"][src]').getAttribute('src')
+    const script = new URL(src, stack.url)
+    expect(script.origin).toBe(stack.url)
+    expect(script.pathname).toMatch(/^\/build\/assets\/.+-[\w-]+\.js$/)
+    async function readScript(encoding) {
+        const [response] = await once(get(script, { headers: { 'Accept-Encoding': encoding } }), 'response')
+        expect(response.statusCode).toBe(200)
+        return { headers: response.headers, body: await buffer(response) }
+    }
+    const [compressed, plain] = await Promise.all([readScript('gzip'), readScript('identity')])
+    expect(compressed.headers['content-encoding']).toBe('gzip')
+    expect(plain.headers['content-encoding']).toBeUndefined()
+    for (const { headers } of [compressed, plain]) {
+        expect(headers.vary).toMatch(/\bAccept-Encoding\b/i)
+        expect(headers['cache-control']).toContain('max-age=31536000')
+    }
+    expect(compressed.body.length).toBeLessThan(plain.body.length)
+    expect(gunzipSync(compressed.body).equals(plain.body)).toBe(true)
+    expect(html.headers()['cache-control'] ?? '').not.toContain('max-age=31536000')
+    const panelStyles = await page.request.get(stack.url + '/panel.css')
+    expect(panelStyles.status()).toBe(200)
+    expect(panelStyles.headers()['cache-control'] ?? '').not.toContain('max-age=31536000')
+})
 
 // Warm the disposable proxy cache so the real authenticated image route can serve an
 // offline sender. The browser must never try to contact that sender directly.

@@ -24,6 +24,7 @@ COPY bootstrap ./bootstrap
 COPY config ./config
 COPY database ./database
 COPY public ./public
+COPY resources/content ./resources/content
 COPY resources/views ./resources/views
 COPY routes ./routes
 RUN mkdir -p bootstrap/cache storage/app/private storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs \

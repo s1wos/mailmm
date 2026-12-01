@@ -33,6 +33,7 @@ ul { list-style: none; padding: 0; }
 }
 .brand { display: inline-flex; align-items: center; color: var(--mm-ink); font-size: 27px; font-weight: 790; letter-spacing: -.035em; line-height: 1.1; }
 .site-nav { display: flex; align-items: center; gap: 5px; }
+.public-page-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
 .site-nav a { min-height: 40px; display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 10px; font-size: 13px; color: var(--mm-muted); font-weight: 560; }
 .site-nav .router-link-exact-active { color: var(--mm-focus); background: var(--mm-primary-soft); }
 .site-header .menu-toggle { display: none; }

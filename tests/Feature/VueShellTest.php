@@ -11,11 +11,56 @@ class VueShellTest extends TestCase
     {
         $this->withoutVite();
         foreach (['/', '/about', '/help', '/admin/login'] as $path) {
-            $response = $this->get($path)->assertOk()->assertSee('<div id="app"></div>', false)
+            $response = $this->get($path)->assertOk()->assertSee('<div id="app">', false)
                 ->assertSee('name="reverb-key"', false)->assertSee('name="csrf-token"', false)
                 ->assertSee('id="panel-css"', false);
             $response->assertSee('name="robots" content="'.($path === '/admin/login' ? 'noindex' : 'index,follow').'"', false);
         }
+    }
+
+    public function test_each_public_page_has_its_own_searchable_html_before_javascript(): void
+    {
+        $this->withoutVite();
+        config(['app.url' => 'https://canonical.example.test/']);
+        $titles = $descriptions = [];
+        foreach (['/' => '24 часа', '/about' => '365 дней', '/help' => 'Как получить письмо?'] as $path => $text) {
+            $response = $this->get($path.'?utm_source=test')->assertOk();
+            $document = new \DOMDocument;
+            $document->loadHTML($response->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING);
+            $dom = new \DOMXPath($document);
+            $this->assertSame(1, $dom->query('//main//h1')->length);
+            $this->assertStringContainsString($text, $dom->evaluate('string(//main)'));
+            foreach (['/', '/about', '/help'] as $href) {
+                $this->assertGreaterThan(0, $dom->query("//a[@href='$href']")->length);
+            }
+            $this->assertSame('https://canonical.example.test'.$path, $dom->evaluate('string(//link[@rel="canonical"]/@href)'));
+            $titles[] = $dom->evaluate('string(//title)');
+            $descriptions[] = $dom->evaluate('string(//meta[@name="description"]/@content)');
+        }
+        foreach ([$titles, $descriptions] as $values) {
+            $this->assertCount(3, array_unique(array_filter($values)));
+        }
+
+        $this->get('/admin/login')->assertOk()->assertDontSee('rel="canonical"', false)
+            ->assertDontSee('name="description"', false)->assertDontSee('<main', false);
+    }
+
+    public function test_robots_points_to_a_sitemap_with_only_the_three_canonical_public_urls(): void
+    {
+        config(['app.url' => 'https://canonical.example.test/']);
+        $this->get('/robots.txt')->assertOk()->assertHeader('Content-Type', 'text/plain; charset=UTF-8')
+            ->assertSeeText('User-agent: *')->assertSeeText('Sitemap: https://canonical.example.test/sitemap.xml');
+        $response = $this->get('/sitemap.xml')->assertOk()->assertHeader('Content-Type', 'application/xml; charset=UTF-8');
+        $xml = simplexml_load_string($response->getContent());
+        $this->assertNotFalse($xml);
+        $this->assertSame('http://www.sitemaps.org/schemas/sitemap/0.9', $xml->getDocNamespaces()['']);
+        $urls = [];
+        foreach ($xml->url as $url) {
+            $urls[] = (string) $url->loc;
+        }
+        $this->assertEqualsCanonicalizing([
+            'https://canonical.example.test/', 'https://canonical.example.test/about', 'https://canonical.example.test/help',
+        ], $urls);
     }
 
     public function test_the_dev_shell_loads_vite_and_the_runtime_reverb_key(): void

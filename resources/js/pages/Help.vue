@@ -1,21 +1,15 @@
 <script setup lang="ts">
 import { ArrowUpRight, ChevronDown, MessagesSquare } from '@lucide/vue'
-
-const answers = [
-    ['Как получить письмо?', 'Откройте почту, скопируйте адрес и укажите его там, откуда ждёте письмо. Список входящих обновляется автоматически. Нажмите на тему, чтобы прочитать письмо и скачать вложения.'],
-    ['Что делать, если письмо не пришло?', 'Сверьте адрес у отправителя с адресом вверху страницы. При включённом автообновлении нажмите «Проверить почту», чтобы сверить список с сервером. Если соединение прервалось, страница подключится снова и покажет пропущенные письма.'],
-    ['Можно ли вернуться в ящик позже?', 'Откройте сайт в том же браузере и профиле в течение 24 часов с момента создания ящика. Для доступа нужны cookie этой сессии. В приватном окне доступ может исчезнуть после его закрытия.'],
-    ['Что происходит при смене адреса?', 'Нажмите «Сменить адрес», чтобы выбрать один из доступных доменов или доверить выбор сервису. Для имени можно выбрать случайные буквы и цифры или два английских слова через точку, например mint.fox. После подтверждения вы получите новый адрес и потеряете доступ к прежнему ящику и его письмам.'],
-]
+import { help } from '../../content/public-pages.json'
 </script>
 
 <template>
     <article class="info-page">
-        <header class="page-heading"><div><h1>Помощь</h1><p>Ответы на вопросы о доставке писем, доступе к ящику и смене адреса.</p></div></header>
+        <header class="page-heading"><div><h1>{{ help.heading }}</h1><p>{{ help.intro }}</p></div></header>
         <div class="faq">
-            <details v-for="[question, answer] in answers" :key="question">
-                <summary>{{ question }} <ChevronDown aria-hidden="true" /></summary>
-                <p>{{ answer }}</p>
+            <details v-for="section in help.sections" :key="section.heading">
+                <summary>{{ section.heading }} <ChevronDown aria-hidden="true" /></summary>
+                <p>{{ section.text }}</p>
             </details>
         </div>
         <div class="support">

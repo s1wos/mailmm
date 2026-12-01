@@ -12,9 +12,19 @@ use App\Http\Middleware\RedirectAuthenticatedPanelUser;
 use App\Http\Middleware\ThrottleOrdinaryUser;
 use Illuminate\Support\Facades\Route;
 
-Route::view('/', 'app');
-Route::view('/about', 'app');
-Route::view('/help', 'app');
+foreach (config('public_pages') as $key => $page) {
+    Route::view($page['path'], 'app', ['pageKey' => $key]);
+}
+
+Route::get('/robots.txt', static function () {
+    $sitemap = rtrim(config('app.url'), '/').'/sitemap.xml';
+
+    return response("User-agent: *\nDisallow:\nSitemap: {$sitemap}\n", 200, ['Content-Type' => 'text/plain; charset=UTF-8']);
+})->withoutMiddleware('web');
+
+Route::get('/sitemap.xml', static function () {
+    return response()->view('sitemap', ['siteUrl' => rtrim(config('app.url'), '/')], 200, ['Content-Type' => 'application/xml; charset=UTF-8']);
+})->withoutMiddleware('web');
 
 Route::prefix('api')->middleware('cache.headers:private;no_store')->group(__DIR__.'/api.php');
 Route::prefix('admin')->group(function () {

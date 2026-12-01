@@ -4,10 +4,12 @@ use App\Services\SitePresence;
 use Illuminate\Foundation\Vite;
 
 $panel = request()->is('admin', 'admin/*');
+$page = isset($pageKey) ? config('public_pages.'.$pageKey) : null;
+$siteUrl = rtrim(config('app.url'), '/');
 $vite = app(Vite::class);
 ?>
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-site-url="<?= e($siteUrl) ?>">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,7 +19,11 @@ $vite = app(Vite::class);
     <meta name="site-visitor-channel" content="<?= e(SitePresence::pageChannel(request())) ?>">
     <meta name="robots" content="<?= $panel ? 'noindex' : 'index,follow' ?>">
     <meta name="theme-color" content="<?= $panel ? '#e9ebfa' : '#e5e6f5' ?>">
-    <title><?= $panel ? 'Панель' : 'Временная почта' ?> · mailmm</title>
+    <title><?= e($page['title'] ?? 'Панель · mailmm') ?></title>
+    <?php if ($page): ?>
+    <meta name="description" content="<?= e($page['description']) ?>">
+    <link rel="canonical" href="<?= e($siteUrl.$page['path']) ?>">
+    <?php endif ?>
     <link rel="icon" href="<?= e(asset('favicon.ico')) ?>" sizes="16x16 32x32 48x48">
     <link rel="icon" type="image/svg+xml" href="<?= e($vite->asset('resources/images/mailmm.svg')) ?>" sizes="any">
     <?= $vite(['resources/css/mailmm-theme.css', 'resources/js/app.ts']) ?>
@@ -25,7 +31,9 @@ $vite = app(Vite::class);
     <link rel="stylesheet" id="panel-css" href="<?= e(asset('panel.css')) ?>" media="<?= $panel ? 'all' : 'not all' ?>">
 </head>
 <body>
-    <div id="app"></div>
-    <noscript>Включите JavaScript, чтобы открыть почту.</noscript>
+    <div id="app"><?php if ($page) {
+        echo view('public-page', ['page' => $page])->render();
+    } ?></div>
+    <?php if ($panel): ?><noscript>Включите JavaScript, чтобы открыть панель.</noscript><?php endif ?>
 </body>
 </html>

@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import publicPages from '../../content/public-pages.json'
 import AppLayout from '../layout/AppLayout.vue'
 import Home from '../pages/Home.vue'
 import Help from '../pages/Help.vue'
@@ -6,15 +7,22 @@ import About from '../pages/About.vue'
 
 import { panelRoutes } from '../panel/routes'
 import { resetScrollRestoration, scrollBehavior } from './scroll'
+
+declare module 'vue-router' {
+    interface RouteMeta {
+        publicPage?: Pick<typeof publicPages.home, 'path' | 'title' | 'description'>
+    }
+}
+
 export const router = createRouter({
     history: createWebHistory(),
     routes: [{
         path: '/',
         component: AppLayout,
         children: [
-            { path: '', component: Home, meta: { title: 'Временная почта' } },
-            { path: 'help', component: Help, meta: { title: 'Помощь' } },
-            { path: 'about', component: About, meta: { title: 'О сервисе' } },
+            { path: publicPages.home.path, component: Home, meta: { publicPage: publicPages.home } },
+            { path: publicPages.help.path, component: Help, meta: { publicPage: publicPages.help } },
+            { path: publicPages.about.path, component: About, meta: { publicPage: publicPages.about } },
         ],
     }, ...panelRoutes],
     scrollBehavior,
@@ -28,5 +36,20 @@ router.afterEach((to, from, failure) => {
     document.getElementById('panel-css')?.setAttribute('media', inPanel ? 'all' : 'not all')
     document.querySelector('meta[name="robots"]')?.setAttribute('content', inPanel ? 'noindex' : 'index,follow')
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', inPanel ? '#e9ebfa' : '#e5e6f5')
-    if (!inPanel || !from.meta.panel) document.title = (to.meta.title ?? 'Панель') + ' · mailmm'
+    const page = to.meta.publicPage
+    const description = document.head.querySelector<HTMLMetaElement>('meta[name="description"]')
+    const canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]')
+    if (page) {
+        document.title = page.title
+        const meta = description ?? document.head.appendChild(document.createElement('meta'))
+        meta.name = 'description'
+        meta.content = page.description
+        const link = canonical ?? document.head.appendChild(document.createElement('link'))
+        link.rel = 'canonical'
+        link.href = document.documentElement.dataset.siteUrl + page.path
+    } else {
+        description?.remove()
+        canonical?.remove()
+        if (!inPanel || !from.meta.panel) document.title = (to.meta.title ?? 'Панель') + ' · mailmm'
+    }
 })

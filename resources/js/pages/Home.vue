@@ -6,6 +6,7 @@ const inboxPositions = new Map<number, { mailboxId: number, top: number }>()
 import { computed, nextTick, onMounted, ref, watch, watchEffect, watchPostEffect } from 'vue'
 import { useRouter } from 'vue-router'
 import { Check, ChevronDown, Inbox, Mail, MailOpen, Paperclip, RefreshCw } from '@lucide/vue'
+import { home } from '../../content/public-pages.json'
 import { useMailboxSync } from '../useMailboxSync'
 import { useEmailStore } from '../stores/emailStore'
 import { readerMatchesList, type InboxAnchor } from '../router/scroll'
@@ -15,6 +16,7 @@ import MessageReader from '../components/MessageReader.vue'
 import MailboxWarning from '../components/MailboxWarning.vue'
 
 const store = useEmailStore()
+const permanent = computed(() => store.mailbox?.expires_at === null)
 const router = useRouter()
 const { now, online, guard, manualCheck, manualDisabled, refreshWarning, statusText, checkMail } = useMailboxSync(store)
 const inboxTitle = ref<HTMLElement | null>(null)
@@ -157,7 +159,11 @@ async function loadMore() {
 <template>
     <div class="mail-page" :class="{ 'reading-letter': selected }">
         <header class="page-heading">
-            <div><h1>Моя почта</h1><p class="today">{{ today.format(now) }}</p></div>
+            <div>
+                <h1>{{ permanent ? 'Моя почта' : home.heading }}</h1>
+                <p v-if="!permanent">{{ home.intro }}</p>
+                <p class="today">{{ today.format(now) }}</p>
+            </div>
         </header>
         <AddressCard :now="now" />
         <section class="mail-section" aria-labelledby="inbox-title">
