@@ -106,6 +106,7 @@ export const useEmailStore = defineStore('email', () => {
     const isAdmin = ref(globalThis.document?.querySelector?.<HTMLMetaElement>('meta[name="mailmm-is-admin"]')?.content === '1')
     const grantExpiresAt = ref<number | null>(null)
     const messages = ref<MessageSummary[]>([])
+    const inboxFolderRevision = ref<number>()
     const nextCursor = ref<string | null>(null)
     const loadingMore = ref(false)
     const moreError = ref('')
@@ -139,6 +140,7 @@ export const useEmailStore = defineStore('email', () => {
     let refreshAgain = false
     let expanded = false
     let inboxSnapshot: string | null = null
+    // A notification can advance this revision before the visible list is reread.
     let folderRevision = 0
     let expiryRecoveryBoundary: ReceiptPosition | null = null
     let detailRequest: AbortController | null = null
@@ -341,6 +343,7 @@ export const useEmailStore = defineStore('email', () => {
         expanded = false
         inboxSnapshot = null
         folderRevision = 0
+        inboxFolderRevision.value = undefined
         expiryRecoveryBoundary = null
         nextCursor.value = null
         loadingMore.value = false
@@ -384,6 +387,7 @@ export const useEmailStore = defineStore('email', () => {
     }
 
     function confirmFolder(epoch?: number) {
+        inboxFolderRevision.value = epoch
         if (epoch === undefined) return
         folderRevision = Math.max(folderRevision, epoch)
         if (detail.value?.can_manage_trash) detail.value.reset_revision = epoch
@@ -701,7 +705,7 @@ export const useEmailStore = defineStore('email', () => {
 
     return {
         mailbox, panelUrl, isAdmin, grantExpiresAt, checkSocket, checkingSocket, revoke, suspendAccess, reauthorizing, socketMailboxId,
-        messages, nextCursor, loadingMore, moreError, selectedId, detail, detailError, detailFailure,
+        messages, inboxFolderRevision, nextCursor, loadingMore, moreError, selectedId, detail, detailError, detailFailure,
         checkedAt, loading, rotating, error, rotationError, issuancePaused, bootstrapFailure, serverNow, setClock, refresh, rotate, expire, loadMore, openMessage, closeMessage,
         domainOptions, optionsLoading, optionsError, loadOptions, resetSession, folderChanged, rereadFolder,
     }

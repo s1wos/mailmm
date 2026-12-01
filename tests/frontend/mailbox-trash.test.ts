@@ -47,6 +47,7 @@ test('a folder notification invalidates an in-flight delta once and reconnect re
     const store = useEmailStore()
     await store.refresh()
     await store.loadMore()
+    assert.equal(store.inboxFolderRevision, 0)
     const base = { mailboxId: 1, active: true, snapshot: 'new', unchanged: false,
         serverTime: '2026-01-01', grantExpiresAt: '2099-01-01', requestId: 'request' }
     const started = Promise.withResolvers<void>()
@@ -64,6 +65,7 @@ test('a folder notification invalidates an in-flight delta once and reconnect re
     await started.promise
     assert.equal(store.folderChanged(7), true)
     assert.equal(store.folderChanged(7), false)
+    assert.equal(store.inboxFolderRevision, 0, 'A notification cannot authorize actions on stale rows')
     connection.active = false
     release.resolve()
     assert.equal(await checking, false)
@@ -74,7 +76,10 @@ test('a folder notification invalidates an in-flight delta once and reconnect re
     } }
     assert.equal(await store.checkSocket(connected, 'auto'), true)
     assert.deepEqual(store.messages.map(row => row.id), [3, 1])
+    assert.equal(store.inboxFolderRevision, 7)
     assert.equal(store.folderChanged(7), false)
+    store.resetSession()
+    assert.equal(store.inboxFolderRevision, undefined)
 })
 
 test('restoring the oldest of 33 letters reappears beyond the first page of a fully expanded inbox', async t => {

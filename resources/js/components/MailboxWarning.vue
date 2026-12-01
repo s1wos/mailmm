@@ -56,6 +56,9 @@ onMounted(() => {
 .warning-symbol, .warning-close { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; }
 .warning-symbol { background: #fce0e1; color: #b52634; }
 .warning-close { border: 0; background: transparent; color: inherit; }
-.warning-close:hover, .warning-close:focus-visible { background: #fce0e1; }
+.warning-close:focus-visible { background: #fce0e1; }
+@media (hover: hover) {
+    .warning-close:hover { background: #fce0e1; }
+}
 .warning-close svg { width: 16px; height: 16px; }
 </style>

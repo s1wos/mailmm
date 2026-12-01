@@ -100,7 +100,7 @@ test('a verified rule and a manual share deliver the original HTML and files to 
                 { filename: 'logo.png', cid: 'logo@shop.test', content: logo, contentType: 'image/png' },
             ] })
         expect(accepted.accepted).toEqual([email])
-        await owner.getByRole('button', { name: new RegExp(subject) }).click()
+        await owner.locator('.letter-preview').filter({ hasText: subject }).click()
         await owner.getByRole('link', { name: 'Переслать' }).click()
         await expect(owner.getByLabel('Кому')).toBeFocused()
         await expect(owner.getByLabel('Кому')).toHaveCSS('outline-style', 'none')

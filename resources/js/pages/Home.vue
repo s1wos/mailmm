@@ -10,6 +10,7 @@ import { useMailboxSync } from '../useMailboxSync'
 import { useEmailStore } from '../stores/emailStore'
 import { readerMatchesList, type InboxAnchor } from '../router/scroll'
 import AddressCard from '../components/AddressCard.vue'
+import MessageFolderAction from '../components/MessageFolderAction.vue'
 import MessageReader from '../components/MessageReader.vue'
 import MailboxWarning from '../components/MailboxWarning.vue'
 
@@ -187,7 +188,7 @@ async function loadMore() {
                     <div class="list-pane">
                         <ul ref="letterList" class="letter-list" @scroll.passive="rememberListScroll">
                             <li v-for="message in store.messages" :key="message.id">
-                                <button :id="'letter-' + message.id" type="button" :class="{ chosen: selected?.id === message.id }"
+                                <button :id="'letter-' + message.id" class="letter-preview" type="button" :class="{ chosen: selected?.id === message.id }"
                                     :aria-disabled="guard.blocked('open:' + message.id) || undefined"
                                     :aria-current="selected?.id === message.id ? 'true' : undefined" @click="openMessage(message.id)">
                                     <span class="sender-initial" aria-hidden="true">{{ message.from?.trim().charAt(0).toLocaleUpperCase('ru') || '@' }}</span>
@@ -201,6 +202,9 @@ async function loadMore() {
                                     </span>
                                     <span class="subject">{{ message.subject || 'Без темы' }}</span>
                                 </button>
+                                <MessageFolderAction v-if="store.mailbox?.can_manage_trash && store.inboxFolderRevision !== undefined"
+                                    compact :id="message.id" :subject="message.subject" folder="inbox"
+                                    :revision="store.inboxFolderRevision" :refresh="store.rereadFolder" />
                             </li>
                         </ul>
                         <MailboxWarning :message="store.moreError" />

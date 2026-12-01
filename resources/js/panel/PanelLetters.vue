@@ -9,16 +9,18 @@ defineProps<{
     isAdmin: boolean
     listQuery: Record<string, string | number>
     emptyLabel?: string
+    emptyIcon?: 'inbox' | 'trash'
     emptyHint: string
 }>()
+defineSlots<{ action?(props: { letter: PanelLetterSummary }): unknown }>()
 </script>
 
 <template>
     <div v-if="!letters.length" class="empty-state">
-        <strong class="icon-heading"><PanelIcon name="inbox" /> {{ emptyLabel ?? 'Писем пока нет' }}</strong>
+        <strong class="icon-heading"><PanelIcon :name="emptyIcon ?? 'inbox'" /> {{ emptyLabel ?? 'Писем пока нет' }}</strong>
         <p v-if="emptyHint">{{ emptyHint }}</p>
     </div>
-    <div v-else class="letter-table">
+    <div v-else class="letter-table" :class="{ 'with-folder-actions': $slots.action }">
         <div class="table-head mail-grid" :class="{ 'owner-grid': !isAdmin }" aria-hidden="true">
             <span>Письмо</span><span v-if="isAdmin">Получатель</span><span>Получено · UTC</span>
         </div>
@@ -29,16 +31,14 @@ defineProps<{
                     :class="{ 'owner-grid': !isAdmin }"
                     :to="{ path: `/admin/messages/${letter.id}`, query: listQuery, state: { panelLetterList: $route.fullPath } }"
                 >
-                    <span class="mail-cell">
-                        <span class="mail-icon"><PanelIcon name="mail" /></span>
-                        <span class="cell-lines">
-                            <strong>{{ letter.subject || 'Без темы' }}</strong>
-                            <small>{{ formatSender(letter) || 'Отправитель не указан' }}</small>
-                        </span>
+                    <span class="cell-lines">
+                        <strong>{{ letter.subject || 'Без темы' }}</strong>
+                        <small>{{ formatSender(letter) || 'Отправитель не указан' }}</small>
                     </span>
                     <span v-if="isAdmin" class="recipient-cell" :title="letter.recipient">{{ letter.recipient }}</span>
                     <time :datetime="letter.received_at">{{ formatTimestamp(letter.received_at) }}</time>
                 </RouterLink>
+                <slot name="action" :letter="letter" />
             </li>
         </ul>
     </div>

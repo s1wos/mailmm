@@ -13,8 +13,13 @@
     --mm-primary-soft: #eeebff;
     --mm-secondary: #aaa2f8;
     --mm-focus: #4d41bc;
+    --folder-action-size: 44px;
     font-family: var(--mm-font);
     font-synthesis: none;
+}
+
+@media (hover: hover) and (not (any-pointer: coarse)) {
+    :root { --folder-action-size: 26px; }
 }
 
 @media (forced-colors: none) {
@@ -22,6 +27,8 @@
 }
 
 :is(a, button, summary):focus-visible,
+#inbox-title:focus-visible,
+.mail-card h2[tabindex="-1"]:focus-visible,
 h2:target:focus-visible,
 main:target:focus-visible h1 {
     text-decoration: underline;

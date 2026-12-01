@@ -92,6 +92,7 @@ const archiveSearchStatus = computed(() => {
 
 const active = computed(() => {
     const screen = page.value
+    if (ownerMailbox.value && route.query.folder === 'trash') return '/admin?folder=trash'
     if (screen?.screen === 'message') return screen.backUrl.split('?')[0]
     if (screen?.screen === 'archive') return screen.user.is_admin ? '/admin/archive' : '/admin'
     if (screen?.screen === 'mailboxes') return '/admin/mailboxes'
@@ -101,7 +102,9 @@ const active = computed(() => {
 function title(data: PanelPageData) {
     switch (data.screen) {
         case 'message': return data.letter.subject || 'Без темы'
-        case 'archive': return data.user.is_admin ? 'Архив писем' : 'Моя почта'
+        case 'archive':
+            if (data.user.is_admin) return 'Архив писем'
+            return data.folder === 'trash' ? 'Корзина' : 'Моя почта'
         case 'dashboard': return 'Обзор почты'
         case 'errors': return 'Ошибки'
         case 'login': return 'Вход в панель'
@@ -149,6 +152,18 @@ async function authenticated(fallback: string) {
         link.href = target.download
         link.download = ''
         link.click()
+    }
+}
+
+function closeMenuOnEscape() {
+    if (!menu.value?.open) return
+    menu.value.open = false
+    menu.value.querySelector('summary')?.focus()
+}
+
+function closeMenuOnFocusOut(event: FocusEvent) {
+    if (menu.value?.open && event.relatedTarget instanceof Node && !menu.value.contains(event.relatedTarget)) {
+        menu.value.open = false
     }
 }
 
@@ -576,13 +591,13 @@ onBeforeUnmount(() => {
         <template v-if="user">
             <aside class="sidebar">
                 <RouterLink class="wordmark" to="/admin" aria-label="mailmm, главная страница панели">mailmm</RouterLink>
-                <PanelNav :user="user" :active="active" :signing-out="signingOut || actions.blocked('logout')" @logout="actions.run('logout', 1000, logout)" />
+                <PanelNav :user="user" :active="active" :can-manage-trash="!!ownerMailbox" :signing-out="signingOut || actions.blocked('logout')" @logout="actions.run('logout', 1000, logout)" />
             </aside>
             <div class="mobile-bar">
                 <RouterLink class="wordmark" to="/admin">mailmm</RouterLink>
-                <details ref="menu" class="mobile-menu">
+                <details ref="menu" class="mobile-menu" @keydown.esc="closeMenuOnEscape" @focusout="closeMenuOnFocusOut">
                     <summary><PanelIcon name="menu" />Меню</summary>
-                    <div class="mobile-links"><PanelNav :user="user" :active="active" :signing-out="signingOut || actions.blocked('logout')" @logout="actions.run('logout', 1000, logout)" /></div>
+                    <div class="mobile-links"><PanelNav :user="user" :active="active" :can-manage-trash="!!ownerMailbox" :signing-out="signingOut || actions.blocked('logout')" @logout="actions.run('logout', 1000, logout)" /></div>
                 </details>
             </div>
         </template>
@@ -597,7 +612,7 @@ onBeforeUnmount(() => {
             <Login v-else-if="page?.screen === 'login'" :page="page" @authenticated="authenticated" />
             <Dashboard v-else-if="page?.screen === 'dashboard'" :page="page" />
             <Errors v-else-if="page?.screen === 'errors'" :page="page" :refresh-failed="errorRefreshFailed" />
-            <Archive v-else-if="page?.screen === 'archive'" :page="page" :refresh="listRefresh"
+            <Archive v-else-if="page?.screen === 'archive'" :page="page" :refresh="listRefresh" :refresh-folder="refreshFolder"
                 :search-value="archiveSearch.value" :search-status="archiveSearchStatus" @search-input="archiveSearch.edit" @search="archiveSearch.submit"
                 @retry="refreshList" @rule-updated="page = { ...page, forwarding: $event }" />
             <Message v-else-if="page?.screen === 'message'" :page="page" :refresh-folder="refreshFolder" />

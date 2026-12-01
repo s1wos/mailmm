@@ -27,7 +27,7 @@ test('a conflicted folder write retries only after reading its fresh revision', 
     await button.state.submit()
     assert.match(await button.html(), /Проверить папку ещё раз/)
     await button.state.submit()
-    assert.match(await button.html(), /Восстановить/)
+    assert.match(await button.html(), /Вернуть во входящие/)
     assert.equal(requests.length, 1)
     await button.state.submit()
     assert.deepEqual(requests, [

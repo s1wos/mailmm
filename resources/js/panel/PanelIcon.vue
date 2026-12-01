@@ -4,6 +4,7 @@ import {
     Inbox, Infinity as InfinityIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Mail, Mails,
     Menu, Paperclip, Plus, Search, Settings2, ShieldCheck, Timer, TriangleAlert, UserRound,
 } from '@lucide/vue'
+import { TrashCan } from '../components/folderIcons'
 
 const icons = {
     archive: Archive,
@@ -30,6 +31,7 @@ const icons = {
     'settings-2': Settings2,
     'shield-check': ShieldCheck,
     timer: Timer,
+    trash: TrashCan,
     'triangle-alert': TriangleAlert,
     'user-round': UserRound,
 }

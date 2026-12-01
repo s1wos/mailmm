@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import PanelIcon from './PanelIcon.vue'
 import type { PanelUser } from './types'
 
-const props = defineProps<{ user: PanelUser, active: string, signingOut: boolean }>()
+const props = defineProps<{ user: PanelUser, active: string, canManageTrash: boolean, signingOut: boolean }>()
 defineEmits<{ logout: [] }>()
 const items = computed(() => props.user.is_admin ? [
     ['/admin', 'layout-dashboard', 'Обзор'],
@@ -12,7 +12,10 @@ const items = computed(() => props.user.is_admin ? [
     ['/admin/temporary-mailboxes', 'timer', 'Временные ящики'],
     ['/admin/errors', 'triangle-alert', 'Ошибки'],
     ['/admin/settings', 'settings-2', 'Настройки'],
-] as const : [['/admin', 'inbox', 'Моя почта']] as const)
+] as const : [
+    ['/admin', 'inbox', 'Моя почта'],
+    ...(props.canManageTrash ? [['/admin?folder=trash', 'trash', 'Корзина']] as const : []),
+] as const)
 </script>
 
 <template>

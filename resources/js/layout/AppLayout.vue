@@ -38,12 +38,18 @@ function toggleMenu() {
     const open = !menuOpen.value
     actions.run('menu:' + open, 300, () => { menuOpen.value = open })
 }
+
+function closeMenuOnFocusOut(event: FocusEvent) {
+    if (event.relatedTarget instanceof Node && !(event.currentTarget as HTMLElement).contains(event.relatedTarget)) {
+        menuOpen.value = false
+    }
+}
 </script>
 
 <template>
     <a class="skip" href="#main">К содержимому</a>
     <div class="workspace-shell" @click.capture="navigation.capture">
-        <header class="site-header" @keydown.esc="closeMenu">
+        <header class="site-header" @keydown.esc="closeMenu" @focusout="closeMenuOnFocusOut">
             <RouterLink to="/" class="brand" aria-label="mailmm — на главную" @click="closeMenu">mailmm</RouterLink>
             <button ref="menuButton" class="menu-toggle icon-button" type="button" aria-controls="site-nav"
                 :aria-expanded="menuOpen" :aria-label="menuOpen ? 'Закрыть меню' : 'Открыть меню'" @click="toggleMenu">

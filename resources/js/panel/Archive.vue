@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import MessageFolderAction from '../components/MessageFolderAction.vue'
 import PanelHeading from './PanelHeading.vue'
 import PanelIcon from './PanelIcon.vue'
 import PanelLetters from './PanelLetters.vue'
@@ -14,6 +15,7 @@ import { usePanelForm } from './usePanelForm'
 const props = defineProps<{
     page: ArchivePage
     refresh?: 'loading' | 'failed'
+    refreshFolder?: () => Promise<boolean>
     searchValue?: string
     searchStatus?: 'short' | 'loading' | 'failed'
 }>()
@@ -34,6 +36,11 @@ const field = computed({
     },
 })
 const trash = computed(() => props.page.folder === 'trash')
+const listTitle = computed(() => {
+    if (trash.value) return 'Корзина'
+    if (props.page.user.is_admin) return activeFilter.value ? 'Результаты поиска' : 'Письма'
+    return 'Входящие'
+})
 const emptyState = computed(() => {
     if (trash.value) return { label: 'Корзина пуста', hint: '' }
     if (!activeFilter.value) return { label: 'Писем пока нет', hint: 'Здесь появится входящая почта.' }
@@ -60,11 +67,11 @@ function clearSearch() {
         :user="page.user"
         :description="page.user.is_admin ? undefined : page.user.email"
     />
-    <details v-if="!page.user.is_admin" class="owner-password">
+    <details v-if="!page.user.is_admin && !trash" class="owner-password">
         <summary class="button secondary"><PanelIcon name="key-round" />Сменить пароль</summary>
         <PanelPasswordForm class="card form-card" action="/admin/account/password" :form="passwordForm" />
     </details>
-    <ForwardingRuleForm v-if="!page.user.is_admin && page.forwarding" :key="page.user.id" :rule="page.forwarding"
+    <ForwardingRuleForm v-if="!page.user.is_admin && !trash && page.forwarding" :key="page.user.id" :rule="page.forwarding"
         :server-time="page.serverTime" @updated="$emit('ruleUpdated', $event)" @refresh="$emit('retry')" />
     <form v-if="page.user.is_admin || (page.searchEnabled && !trash)" class="card search-form" method="get" :action="listPath" @submit.prevent="search">
         <label :for="filterName">{{ page.user.is_admin ? 'Поиск по теме или получателю' : 'Тема или отправитель' }}</label>
@@ -81,11 +88,10 @@ function clearSearch() {
     </form>
     <section class="card mail-card">
         <div class="card-heading">
-            <h2>{{ trash ? 'Корзина' : 'Входящие' }}</h2>
-            <span v-if="!searchStatus && !refresh" class="count">{{ formatCount(page.messages.total) }}</span>
-            <RouterLink v-if="page.can_manage_trash" class="text-action" :to="trash ? '/admin' : '/admin?folder=trash'">
-                {{ trash ? 'Во входящие' : 'Корзина' }}
-            </RouterLink>
+            <h2 class="icon-heading" tabindex="-1">
+                {{ listTitle }}
+                <span v-if="!searchStatus && !refresh" class="count">{{ formatCount(page.messages.total) }}</span>
+            </h2>
         </div>
         <p v-if="searchStatus === 'short'" role="status">Введите хотя бы 3 символа</p>
         <p v-else-if="(searchStatus || refresh) === 'loading'" role="status">Обновляем список писем…</p>
@@ -99,8 +105,14 @@ function clearSearch() {
             :is-admin="page.user.is_admin"
             :list-query="page.listQuery"
             :empty-label="emptyState.label"
+            :empty-icon="trash ? 'trash' : 'inbox'"
             :empty-hint="emptyState.hint"
-        />
+        >
+            <template v-if="!page.user.is_admin && page.can_manage_trash && page.folder && page.reset_revision !== undefined && refreshFolder" #action="{ letter }">
+                <MessageFolderAction compact :id="letter.id" :subject="letter.subject"
+                    :folder="page.folder" :revision="page.reset_revision" :refresh="refreshFolder" />
+            </template>
+        </PanelLetters>
         <PanelPagination v-if="!searchStatus && !refresh" :pages="page.messages" label="Страницы писем" />
     </section>
 </template>
