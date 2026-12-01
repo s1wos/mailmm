@@ -48,7 +48,7 @@ function closeMenuOnFocusOut(event: FocusEvent) {
 
 <template>
     <a class="skip" href="#main">К содержимому</a>
-    <div class="workspace-shell" @click.capture="navigation.capture">
+    <div class="workspace-shell" :class="{ 'mail-workspace': route.path === '/' }" @click.capture="navigation.capture">
         <header class="site-header" @keydown.esc="closeMenu" @focusout="closeMenuOnFocusOut">
             <RouterLink to="/" class="brand" aria-label="mailmm — на главную" @click="closeMenu">mailmm</RouterLink>
             <button ref="menuButton" class="menu-toggle icon-button" type="button" aria-controls="site-nav"

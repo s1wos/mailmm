@@ -1,5 +1,5 @@
 <a class="skip" href="#main">К содержимому</a>
-<div class="workspace-shell">
+<div @class(['workspace-shell', 'mail-workspace' => $page['path'] === '/'])>
     <header class="site-header">
         <a class="brand" href="/" aria-label="mailmm — на главную">mailmm</a>
         <nav class="public-page-nav" aria-label="Основная навигация">

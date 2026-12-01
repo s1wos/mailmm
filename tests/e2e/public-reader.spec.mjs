@@ -24,6 +24,69 @@ function letter(page, number) {
 const reader = page => page.locator('#letter-subject')
 const top = element => element.getBoundingClientRect().top
 
+test('empty inbox uses the desktop viewport at normal and reduced zoom', async ({ page, stack }) => {
+    await openRealtimeMailbox(page, stack.url)
+    await expect(page.getByText('Писем пока нет')).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+
+    // At 50% browser zoom, the same window exposes twice as many CSS pixels on each axis.
+    for (const viewport of [{ width: 1536, height: 736 }, { width: 3072, height: 1472 }]) {
+        await page.setViewportSize(viewport)
+        const geometry = await page.locator('.mail-section').evaluate(inbox => {
+            const root = document.documentElement
+            const rect = inbox.getBoundingClientRect()
+            return {
+                widthFraction: rect.width / root.clientWidth,
+                bottomFraction: rect.bottom / root.clientHeight,
+                overflowX: root.scrollWidth - root.clientWidth,
+                overflowY: root.scrollHeight - root.clientHeight,
+            }
+        })
+        expect(geometry.widthFraction).toBeGreaterThan(0.85)
+        expect(geometry.bottomFraction).toBeGreaterThan(0.9)
+        expect(geometry.overflowX).toBe(0)
+        expect(geometry.overflowY).toBe(0)
+        await expect(page.locator('.mail-status')).toBeInViewport({ ratio: 1 })
+    }
+
+    await page.setViewportSize({ width: 390, height: 480 })
+    await page.keyboard.press('End')
+    await expect(page.locator('.mail-status')).toBeInViewport({ ratio: 1 })
+})
+
+test('zooming out shows more inbox rows while the remaining rows can be scrolled into view', async ({ page, stack }) => {
+    await page.setViewportSize({ width: 1536, height: 736 })
+    await openRealtimeMailbox(page, stack.url)
+    const address = await page.locator('.address-value').textContent()
+    await stack.smtp.sendMail({
+        from: 'sender@example.test', to: address, subject: 'Letter with attachment',
+        attachments: [{ filename: 'details.txt', content: 'Details' }],
+    })
+    await expect(page.getByText('Letter with attachment')).toBeVisible({ timeout: 15_000 })
+    stack.seedInbox(address, 24, 'Inbox row')
+    await page.reload()
+    await expectRealtimeMailbox(page)
+    const list = page.locator('.letter-list')
+    const visibleRows = () => list.evaluate(element => {
+        const bounds = element.getBoundingClientRect()
+        return [...element.children].filter(row => {
+            const rect = row.getBoundingClientRect()
+            return rect.top >= bounds.top && rect.bottom <= bounds.bottom
+        }).length
+    })
+    const initialRows = await visibleRows()
+    expect(initialRows).toBeGreaterThan(0)
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight)).toBe(0)
+    await page.setViewportSize({ width: 3072, height: 1472 })
+    expect(await visibleRows()).toBeGreaterThan(initialRows)
+    const last = list.getByRole('button').last()
+    await expect(last).toContainText('Есть вложения')
+    await last.scrollIntoViewIfNeeded()
+    await expect(last).toBeInViewport()
+    expect(await list.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    expect(await page.evaluate(() => scrollY)).toBe(0)
+})
+
 for (const control of ['browser', 'app']) {
     test(`mobile reader returns to the expanded row after delivery using ${control} Back`, async ({ page, stack }) => {
         const address = await seedMailbox(page, stack, 65)
