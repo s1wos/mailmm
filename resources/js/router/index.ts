@@ -33,7 +33,13 @@ router.afterEach((to, from, failure) => {
     if (failure) return
     const inPanel = Boolean(to.meta.panel)
     document.getElementById('public-css')?.setAttribute('media', inPanel ? 'not all' : 'all')
-    document.getElementById('panel-css')?.setAttribute('media', inPanel ? 'all' : 'not all')
+    const panelCss = document.querySelector<HTMLLinkElement>('#panel-css')
+    if (panelCss) {
+        panelCss.media = inPanel ? 'all' : 'not all'
+        if (inPanel && !panelCss.hasAttribute('href') && panelCss.dataset.href) {
+            panelCss.href = panelCss.dataset.href
+        }
+    }
     document.querySelector('meta[name="robots"]')?.setAttribute('content', inPanel ? 'noindex' : 'index,follow')
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', inPanel ? '#e9ebfa' : '#e5e6f5')
     const page = to.meta.publicPage

@@ -12,9 +12,12 @@ class VueShellTest extends TestCase
         $this->withoutVite();
         foreach (['/', '/about', '/help', '/admin/login'] as $path) {
             $response = $this->get($path)->assertOk()->assertSee('<div id="app">', false)
-                ->assertSee('name="reverb-key"', false)->assertSee('name="csrf-token"', false)
-                ->assertSee('id="panel-css"', false);
+                ->assertSee('name="reverb-key"', false)->assertSee('name="csrf-token"', false);
             $response->assertSee('name="robots" content="'.($path === '/admin/login' ? 'noindex' : 'index,follow').'"', false);
+            $document = new \DOMDocument;
+            $document->loadHTML($response->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING);
+            $assets = (new \DOMXPath($document))->query('//link[contains(@href, "/panel.css")]');
+            $this->assertCount($path === '/admin/login' ? 1 : 0, $assets, $path);
         }
     }
 

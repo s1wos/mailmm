@@ -119,6 +119,72 @@ test('client navigation keeps public page metadata in sync with direct visits an
     }
 })
 
+test('panel.css is requested only when entering the panel and reused on repeat visits', async ({ page, browser, stack }) => {
+    function observePanelStyles(tab) {
+        const requests = []
+        tab.on('request', request => {
+            if (new URL(request.url()).pathname === '/panel.css') requests.push(request)
+        })
+        return requests
+    }
+    function panelStyles(tab) {
+        return tab.locator('link[rel~="stylesheet"][href]').evaluateAll(links => links
+            .filter(link => new URL(link.href).pathname === '/panel.css')
+            .map(link => !link.disabled && matchMedia(link.media || 'all').matches))
+    }
+
+    for (const path of ['/', '/about', '/help']) {
+        const cold = await browser.newPage()
+        try {
+            const requests = observePanelStyles(cold)
+            await cold.goto(stack.url + path)
+            await expect(cold.locator('#app[data-v-app]')).toBeVisible()
+            expect(requests).toHaveLength(0)
+            expect(await panelStyles(cold)).toEqual([])
+            if (path === '/about') {
+                await cold.getByRole('link', { name: 'Помощь', exact: true }).click()
+                await expect(cold.getByRole('heading', { name: 'Помощь' })).toBeVisible()
+                await cold.goBack()
+                await expect(cold.getByRole('heading', { name: 'О сервисе' })).toBeVisible()
+                expect(requests).toHaveLength(0)
+                expect(await panelStyles(cold)).toEqual([])
+            }
+        } finally {
+            await cold.close()
+        }
+    }
+
+    const directRequests = observePanelStyles(page)
+    await page.goto(stack.url + '/admin/login')
+    await expect(page.locator('.login-layout')).toHaveCSS('display', 'grid')
+    expect(await panelStyles(page)).toEqual([true])
+    expect(directRequests).toHaveLength(1)
+    await page.getByLabel('Электронная почта').fill(stack.admin.email)
+    await page.getByLabel('Пароль').fill(stack.admin.password)
+    await page.getByRole('button', { name: 'Войти' }).click()
+    await expect(page.getByRole('link', { name: 'Открыть почту' }).first()).toBeVisible()
+
+    const mailbox = await browser.newPage({ storageState: await page.context().storageState() })
+    try {
+        const requests = observePanelStyles(mailbox)
+        await mailbox.goto(stack.url)
+        const panelLink = mailbox.getByRole('link', { name: 'Вернуться в панель' })
+        await expect(panelLink).toBeVisible()
+        expect(requests).toHaveLength(0)
+        for (let visit = 0; visit < 2; visit++) {
+            await panelLink.click()
+            await expect(mailbox.locator('.workspace')).toHaveCSS('display', 'grid')
+            expect(await panelStyles(mailbox)).toEqual([true])
+            expect(requests).toHaveLength(1)
+            await mailbox.getByRole('link', { name: 'Открыть почту' }).first().click()
+            await expect(panelLink).toBeVisible()
+            expect((await panelStyles(mailbox)).filter(Boolean)).toHaveLength(0)
+        }
+    } finally {
+        await mailbox.close()
+    }
+})
+
 test('the fingerprinted entry script is compressed and cached independently of the page', async ({ page, stack }) => {
     const html = await page.goto(stack.url + '/about')
     const src = await page.locator('script[type="module"][src]').getAttribute('src')
