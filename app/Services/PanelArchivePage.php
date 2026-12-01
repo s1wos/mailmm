@@ -15,7 +15,7 @@ final class PanelArchivePage
 {
     private const PER_PAGE = 25;
 
-    public static function for(User $user, string $recipient, int $legacyPage, ?string $cursor, string $folder = 'inbox', string $search = '', string $prefix = ''): array
+    public static function for(User $user, string $recipient, int $legacyPage, ?string $cursor, string $folder = 'inbox', string $search = '', string $archiveSearch = ''): array
     {
         $filter = $user->is_admin ? Str::lower($recipient) : '';
         $listQuery = $filter === '' ? [] : ['recipient' => $recipient];
@@ -24,10 +24,10 @@ final class PanelArchivePage
         $query = PanelMessages::archiveCandidates($user, $folder);
         if ($filter !== '') {
             $query->where('recipient', $filter);
-        } elseif ($user->is_admin && $prefix !== '') {
-            PanelMessages::matchingArchivePrefix($query, $prefix);
-            $listQuery['search'] = $prefix;
-            $scope .= 'prefix/1/'.hash('sha256', $prefix)."\n";
+        } elseif ($user->is_admin && $archiveSearch !== '') {
+            PanelMessages::matchingArchiveSearch($query, $archiveSearch);
+            $listQuery['search'] = $archiveSearch;
+            $scope .= 'prefix/2/'.hash('sha256', $archiveSearch)."\n";
         }
         $state = PanelMessages::folderState($user);
         $searchEnabled = isset($state['mailbox_id']) && config('mailbox.search_enabled');

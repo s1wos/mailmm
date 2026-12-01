@@ -1336,9 +1336,9 @@ test('the panel navigation stays in place while switching sections with differen
 
 test('administrator archive searches while typing and keeps focus when replies arrive out of order', async ({ page, stack }) => {
     stack.sql(`INSERT INTO messages (recipient, "from", subject, received_at) VALUES
-        ('team@example.test', 'sender@example.test', 'Archive report', now()),
+        ('team@example.test', 'sender@example.test', 'First archive', now()),
         ('archive-team@example.test', 'sender@example.test', 'Monthly report', now()),
-        ('team@example.test', 'sender@example.test', 'Arcade archive', now())`)
+        ('team@example.test', 'sender@example.test', 'Arcade update', now())`)
     await page.clock.install()
     await login(page, stack.url, stack.admin)
     await page.getByRole('link', { name: 'Архив писем', exact: true }).first().click()
@@ -1353,7 +1353,7 @@ test('administrator archive searches while typing and keeps focus when replies a
     await page.route('**/admin/archive*', async route => {
         const term = new URL(route.request().url()).searchParams.get('search')
         requests.push(term)
-        if (term !== 'ARC') return route.continue()
+        if (term !== 'AR') return route.continue()
         const response = await route.fetch()
         await release.promise
         try {
@@ -1363,29 +1363,31 @@ test('administrator archive searches while typing and keeps focus when replies a
         }
     })
     try {
-        await search.fill('AR')
-        await expect(page.getByText('Введите хотя бы 3 символа')).toBeVisible()
+        const initialWidth = (await search.boundingBox()).width
+        await search.fill('A')
+        await expect(page.getByText('От 2 символов')).toBeVisible()
         await page.clock.runFor(500)
         expect(requests).toEqual([])
-        await expect(letters).toHaveCount(0)
+        await expect(letters).toHaveCount(3)
+        expect((await search.boundingBox()).width).toBe(initialWidth)
 
-        await search.pressSequentially('C')
+        await search.pressSequentially('R')
         await page.clock.runFor(400)
-        await expect.poll(() => requests).toEqual(['ARC'])
+        await expect.poll(() => requests).toEqual(['AR'])
         await expect(search).toBeFocused()
-        await page.keyboard.type('H')
+        await page.keyboard.type('CH')
         await page.clock.runFor(250)
         await page.keyboard.type('I')
         await expect(search).toHaveValue('ARCHI')
         await page.clock.runFor(399)
-        expect(requests).toEqual(['ARC'])
+        expect(requests).toEqual(['AR'])
         await page.clock.runFor(1)
         await expect(page).toHaveURL(url => url.searchParams.get('search') === 'ARCHI')
         await expect(letters).toHaveCount(2)
         release.resolve()
         await released.promise
         await expect(letters).toHaveCount(2)
-        await expect(page.getByText('Archive report', { exact: true })).toBeVisible()
+        await expect(page.getByText('First archive', { exact: true })).toBeVisible()
         await expect(page.getByText('Monthly report', { exact: true })).toBeVisible()
         await expect(search).toBeFocused()
         await expect(search).toHaveValue('ARCHI')
@@ -1393,9 +1395,10 @@ test('administrator archive searches while typing and keeps focus when replies a
         await search.fill('  ARCHI  ')
         await search.press('Enter')
         await page.clock.runFor(500)
-        expect(requests).toEqual(['ARC', 'ARCHI'])
+        expect(requests).toEqual(['AR', 'ARCHI'])
         await search.fill('missing')
-        await search.fill('')
+        await page.getByRole('button', { name: 'Очистить поиск' }).click()
+        await expect(search).toBeFocused()
         await expect(page).toHaveURL(stack.url + '/admin/archive')
         await expect(letters).toHaveCount(3)
         await page.clock.runFor(500)
@@ -1421,7 +1424,7 @@ test('the filtered archive keeps its place when paging and returning from a lett
     expect(Math.abs(field.width - row.width)).toBeLessThanOrEqual(1)
     await search.focus()
     await expect(page.getByRole('button', { name: 'Найти', exact: true })).toHaveCount(0)
-    const reset = page.getByText('Сбросить', { exact: true })
+    const reset = page.getByRole('button', { name: 'Очистить поиск' })
     await page.keyboard.press('Tab')
     await expect(reset).toBeFocused()
     await expect(reset).toBeInViewport({ ratio: 1 })

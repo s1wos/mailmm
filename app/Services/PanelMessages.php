@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Models\Message;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\DB;
+use Pdo\Sqlite;
 
 final class PanelMessages
 {
@@ -43,14 +45,29 @@ final class PanelMessages
         });
     }
 
-    public static function matchingArchivePrefix(Builder $query, string $prefix): Builder
+    public static function matchingArchiveSearch(Builder $query, string $search): Builder
     {
-        $pattern = self::escapeLike($prefix).'%';
+        $literal = preg_quote($search, '~');
+        $atWordStart = '(?<![[:alnum:]])'.$literal;
+        $connection = $query->getConnection();
+        if ($connection instanceof SQLiteConnection) {
+            // SQLite ships without a Unicode-aware regular expression operator.
+            $connection->getReadPdo()->createFunction(
+                'archive_matches',
+                static fn (string $pattern, ?string $text): bool => $text !== null && preg_match($pattern, $text) === 1,
+                2,
+                Sqlite::DETERMINISTIC,
+            );
 
-        // The expressions match the PostgreSQL prefix indexes, including the limit on long subjects.
+            return $query->where(fn (Builder $matches) => $matches
+                ->whereRaw('archive_matches(?, subject)', ["~$atWordStart~iu"])
+                ->orWhereRaw('archive_matches(?, recipient)', ["~^$literal~iu"]));
+        }
+
+        // The GIN index narrows the candidates even for two-letter words. The regexp checks the literal phrase.
         return $query->where(fn (Builder $matches) => $matches
-            ->whereRaw("lower(substr(subject, 1, 254)) LIKE lower(?) ESCAPE '!'", [$pattern])
-            ->orWhereRaw("lower(recipient) LIKE lower(?) ESCAPE '!'", [$pattern]));
+            ->whereRaw('archive_word_prefixes(subject) @> archive_word_prefixes(?) AND lower(subject) ~ lower(?)', [$search, $atWordStart])
+            ->orWhereRaw("lower(recipient) LIKE lower(?) ESCAPE '!'", [self::escapeLike($search).'%']));
     }
 
     private static function escapeLike(string $value): string

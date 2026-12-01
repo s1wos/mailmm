@@ -14,11 +14,11 @@ export function useArchiveSearch(router: Router, cancelRead: () => void, retryCu
     const value = ref('')
     const edited = ref(false)
     const recipient = computed(() => searchTerm(route.value.query.recipient))
-    const prefix = computed(() => searchTerm(route.value.query.search))
+    const appliedSearch = computed(() => searchTerm(route.value.query.search))
     const onArchiveRoute = computed(() => route.value.path === '/admin/archive' || (route.value.path === '/admin' && 'recipient' in route.value.query))
     const term = computed(() => searchTerm(value.value))
-    const short = computed(() => (edited.value || !recipient.value) && !!term.value && [...term.value].length < 3)
-    const dirty = computed(() => term.value !== (recipient.value || prefix.value) || (edited.value && !!recipient.value))
+    const short = computed(() => (edited.value || !recipient.value) && !!term.value && [...term.value].length < 2)
+    const dirty = computed(() => term.value !== (recipient.value || appliedSearch.value) || (edited.value && !!recipient.value))
     let timer: ReturnType<typeof setTimeout> | undefined
     let navigationTarget = ''
 
@@ -29,7 +29,7 @@ export function useArchiveSearch(router: Router, cancelRead: () => void, retryCu
 
     function restore() {
         cancelTimer()
-        value.value = recipient.value || prefix.value
+        value.value = recipient.value || appliedSearch.value
         edited.value = false
     }
 
@@ -82,5 +82,5 @@ export function useArchiveSearch(router: Router, cancelRead: () => void, retryCu
         else if (!short.value) timer = setTimeout(submit, 400)
     }
 
-    return reactive({ value, recipient, prefix, short, dirty, edited, onArchiveRoute, edit, submit, restore })
+    return reactive({ value, recipient, appliedSearch, short, dirty, edited, onArchiveRoute, edit, submit, restore })
 }

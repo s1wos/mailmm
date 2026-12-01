@@ -172,14 +172,15 @@ class PanelSearchTest extends TestCase
         }
     }
 
-    public function test_admin_archive_matches_only_literal_prefixes_of_subject_or_recipient_across_mailboxes(): void
+    public function test_admin_archive_matches_literal_subject_word_prefixes_and_recipient_prefixes_across_mailboxes(): void
     {
         $subject = $this->letter(['subject' => 'Sale!_% today']);
         $other = User::factory()->create();
         $otherBox = $other->mailbox()->create(['email' => $other->email]);
         $recipient = $this->letter(['recipient' => 'sale!_%@example.org'], $otherBox);
         $both = $this->letter(['recipient' => 'sale!_%2@example.org', 'subject' => 'SALE!_%']);
-        $this->letter(['subject' => 'Re: Sale!_%', 'from' => 'sale!_%@example.org']);
+        $later = $this->letter(['subject' => 'Re: Sale!_%']);
+        $this->letter(['subject' => 'Presale!_%', 'from' => 'sale!_%@example.org', 'recipient' => 'resale!_%@example.org']);
         $this->letter(['subject' => 'Sale!X%']);
         $this->letter(['subject' => 'Sale!_X']);
         $this->letter(['subject' => 'Sale!_%', 'is_pending' => true]);
@@ -189,8 +190,21 @@ class PanelSearchTest extends TestCase
         $this->actingAs(User::factory()->create(['is_admin' => true]));
         $results = $this->getJson('/admin/archive?search='.rawurlencode('  sALE!_%  ').'&q=other')->assertOk()
             ->assertJsonPath('listQuery.search', 'sALE!_%')->assertJsonMissingPath('listQuery.q')
-            ->assertJsonPath('messages.total', 3);
-        self::assertEqualsCanonicalizing([$subject->id, $recipient->id, $both->id], array_column($results->json('messages.data'), 'id'));
+            ->assertJsonPath('messages.total', 4);
+        self::assertEqualsCanonicalizing([$subject->id, $recipient->id, $both->id, $later->id], array_column($results->json('messages.data'), 'id'));
+    }
+
+    public function test_two_characters_find_a_later_cyrillic_word_in_the_full_subject_and_survive_opening_a_letter(): void
+    {
+        $letter = $this->letter(['subject' => str_repeat('а', 260).' — «Пароль подтверждён»']);
+        $this->letter(['subject' => 'Запасной ключ']);
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+
+        foreach (['па', 'пароль под'] as $term) {
+            $url = '/admin/archive?search='.rawurlencode($term);
+            $this->getJson($url)->assertOk()->assertJsonPath('messages.total', 1)->assertJsonPath('messages.data.0.id', $letter->id);
+            $this->getJson("/admin/messages/{$letter->id}?search=".rawurlencode($term))->assertOk()->assertJsonPath('backUrl', $url);
+        }
     }
 
     public function test_admin_archive_prefix_validation_and_exact_recipient_precedence(): void
@@ -200,7 +214,7 @@ class PanelSearchTest extends TestCase
         $this->letter(['recipient' => 'abcd@example.org', 'subject' => 'abc@example.org']);
         $this->getJson('/admin?search[]=ignored')->assertOk()->assertJsonPath('messages.total', 2)->assertJsonMissingPath('listQuery.search');
         $this->actingAs(User::factory()->create(['is_admin' => true]));
-        foreach (['search=a', 'search='.rawurlencode('Сч'), 'search[]=bad', 'search='.str_repeat('a', 255)] as $invalid) {
+        foreach (['search=a', 'search='.rawurlencode('С'), 'search[]=bad', 'search='.str_repeat('a', 255)] as $invalid) {
             $this->getJson('/admin/archive?'.$invalid)->assertUnprocessable()->assertJsonValidationErrors('search');
         }
         $this->getJson('/admin/archive?search='.rawurlencode($longPrefix))->assertOk()

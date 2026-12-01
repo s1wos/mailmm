@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import { X } from '@lucide/vue'
 import MessageFolderAction from '../components/MessageFolderAction.vue'
 import PanelHeading from './PanelHeading.vue'
 import PanelIcon from './PanelIcon.vue'
@@ -17,7 +18,7 @@ const props = defineProps<{
     refresh?: 'loading' | 'failed'
     refreshFolder?: () => Promise<boolean>
     searchValue?: string
-    searchStatus?: 'short' | 'loading' | 'failed'
+    searchStatus?: 'editing' | 'loading' | 'failed'
 }>()
 const emit = defineEmits<{ retry: [], ruleUpdated: [rule: ForwardingRule], searchInput: [text: string], search: [] }>()
 const router = useRouter()
@@ -38,7 +39,8 @@ const field = computed({
 const trash = computed(() => props.page.folder === 'trash')
 const listTitle = computed(() => {
     if (trash.value) return 'Корзина'
-    if (props.page.user.is_admin) return activeFilter.value ? 'Результаты поиска' : 'Письма'
+    if (props.page.user.is_admin && activeFilter.value) return props.searchStatus ? 'Предыдущие результаты' : 'Результаты поиска'
+    if (props.page.user.is_admin) return 'Письма'
     return 'Входящие'
 })
 const emptyState = computed(() => {
@@ -78,32 +80,45 @@ function clearSearch() {
         <div class="search-row">
             <span class="input-icon">
                 <PanelIcon name="search" />
-                <input :id="filterName" ref="searchInput" v-model="field" type="search" :name="filterName"
-                    :placeholder="page.user.is_admin ? 'Начало темы или адреса' : 'Тема, имя или email'" :maxlength="page.user.is_admin ? 254 : 200">
+                <input :id="filterName" ref="searchInput" v-model="field" :name="filterName" :type="page.user.is_admin ? 'text' : 'search'"
+                    :role="page.user.is_admin ? 'searchbox' : undefined" enterkeyhint="search"
+                    :aria-describedby="page.user.is_admin ? 'archive-search-hint' : undefined"
+                    :placeholder="page.user.is_admin ? 'Слово из темы или начало адреса' : 'Тема, имя или email'" :maxlength="page.user.is_admin ? 254 : 200"
+                    @keydown.esc="page.user.is_admin && clearSearch()">
+                <button v-if="page.user.is_admin && field" class="search-clear" type="button" aria-label="Очистить поиск" title="Очистить поиск" @click="clearSearch">
+                    <X class="icon" aria-hidden="true" />
+                </button>
             </span>
             <button v-if="!page.user.is_admin" class="button primary" type="submit">Найти</button>
-            <button v-if="page.user.is_admin && field" class="button secondary" type="button" @click="clearSearch">Сбросить</button>
             <RouterLink v-if="!page.user.is_admin && activeFilter" class="text-action" :to="listPath">Сбросить</RouterLink>
         </div>
+        <p v-if="page.user.is_admin" id="archive-search-hint" class="hint" role="status">
+            <template v-if="searchStatus === 'loading'">Ищем письма…</template>
+            <template v-else-if="searchStatus === 'failed'">
+                Не удалось обновить список писем.
+                <button type="button" class="text-action" @click="$emit('search')">Повторить</button>
+            </template>
+            <template v-else>От 2 символов</template>
+        </p>
     </form>
-    <section class="card mail-card">
+    <section v-if="!searchStatus || page.messages.data.length" class="card mail-card">
         <div class="card-heading">
             <h2 class="icon-heading" tabindex="-1">
                 {{ listTitle }}
                 <span v-if="!searchStatus && !refresh" class="count">{{ formatCount(page.messages.total) }}</span>
             </h2>
         </div>
-        <p v-if="searchStatus === 'short'" role="status">Введите хотя бы 3 символа</p>
-        <p v-else-if="(searchStatus || refresh) === 'loading'" role="status">Обновляем список писем…</p>
-        <p v-else-if="(searchStatus || refresh) === 'failed'" role="status">
+        <p v-if="refresh === 'loading'" role="status">Обновляем список писем…</p>
+        <p v-else-if="refresh === 'failed'" role="status">
             Не удалось обновить список писем.
-            <button type="button" class="button secondary" @click="searchStatus ? $emit('search') : $emit('retry')">Повторить</button>
+            <button type="button" class="button secondary" @click="$emit('retry')">Повторить</button>
         </p>
         <PanelLetters
-            v-if="!searchStatus && (!refresh || page.messages.data.length)"
+            v-if="!refresh || page.messages.data.length"
             :letters="page.messages.data"
             :is-admin="page.user.is_admin"
             :list-query="page.listQuery"
+            :skip-history-back="!!searchStatus"
             :empty-label="emptyState.label"
             :empty-icon="trash ? 'trash' : 'inbox'"
             :empty-hint="emptyState.hint"

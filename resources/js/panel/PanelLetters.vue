@@ -8,6 +8,7 @@ defineProps<{
     letters: PanelLetterSummary[]
     isAdmin: boolean
     listQuery: Record<string, string | number>
+    skipHistoryBack?: boolean
     emptyLabel?: string
     emptyIcon?: 'inbox' | 'trash'
     emptyHint: string
@@ -29,7 +30,7 @@ defineSlots<{ action?(props: { letter: PanelLetterSummary }): unknown }>()
                 <RouterLink
                     class="mail-row mail-grid"
                     :class="{ 'owner-grid': !isAdmin }"
-                    :to="{ path: `/admin/messages/${letter.id}`, query: listQuery, state: { panelLetterList: $route.fullPath } }"
+                    :to="{ path: `/admin/messages/${letter.id}`, query: listQuery, state: { panelLetterList: skipHistoryBack ? null : $route.fullPath } }"
                 >
                     <span class="cell-lines">
                         <strong>{{ letter.subject || 'Без темы' }}</strong>

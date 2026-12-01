@@ -81,10 +81,9 @@ const adminArchive = computed(() => archiveSearch.onArchiveRoute && page.value?.
 const archiveSearchStatus = computed(() => {
     const current = page.value
     if (!adminArchive.value || current?.screen !== 'archive') return
-    if (archiveSearch.short) return 'short'
-    if (archiveSearch.dirty) return 'loading'
+    if (archiveSearch.short || archiveSearch.dirty) return 'editing'
     const differentFilter = (current.recipient || '') !== archiveSearch.recipient
-        || (!archiveSearch.recipient && (current.listQuery.search || '') !== archiveSearch.prefix)
+        || (!archiveSearch.recipient && (current.listQuery.search || '') !== archiveSearch.appliedSearch)
     if ((differentFilter && displayedPath.value !== path.value) || (archiveSearch.edited && changingQuery.value)) {
         return tabRefreshFailed.value ? 'failed' : 'loading'
     }
