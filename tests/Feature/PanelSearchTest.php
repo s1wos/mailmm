@@ -37,6 +37,22 @@ class PanelSearchTest extends TestCase
         ]);
     }
 
+    public function test_out_of_range_pages_return_the_last_page_link_with_and_without_a_cached_total(): void
+    {
+        $this->letter(['subject' => 'Receipt']);
+        $url = '/admin?q=receipt&page='.PHP_INT_MAX;
+
+        for ($request = 0; $request < 2; $request++) {
+            $this->getJson($url)->assertOk()
+                ->assertJsonPath('messages.data', [])
+                ->assertJsonPath('messages.current_page', PHP_INT_MAX)
+                ->assertJsonPath('messages.last_page', 1)
+                ->assertJsonPath('messages.total', 1)
+                ->assertJsonPath('messages.prev_page_url', '/admin?q=receipt')
+                ->assertJsonPath('messages.next_page_url', null);
+        }
+    }
+
     public function test_only_retained_inbox_matches_contribute_to_results_count_and_expiry(): void
     {
         $this->travelTo(now()->startOfSecond());

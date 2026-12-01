@@ -15,8 +15,12 @@ before(async () => {
 })
 after(() => vite?.close())
 
+export function loadModule(path: string) {
+    return vite.ssrLoadModule(path)
+}
+
 export async function loadComponent(path: string) {
-    return (await vite.ssrLoadModule(path)).default
+    return (await loadModule(path)).default
 }
 
 // Run lifecycle hooks once, then render snapshots of that same setup state.

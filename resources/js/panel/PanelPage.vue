@@ -457,6 +457,19 @@ function refreshFolder(): Promise<boolean> {
 watch(ownerMailbox, (id, _, onCleanup) => {
     if (!echo || !id) return
     let seen = -1
+    let deliveryPending = false
+    function refreshInboxAfterDelivery() {
+        if (!deliveryPending) return
+        if (route.path !== '/admin' || route.query.folder === 'trash') {
+            deliveryPending = false
+            return
+        }
+        if (changingQuery.value || displayedPath.value !== path.value || listRefresh.value === 'loading') return
+        deliveryPending = false
+        const data = page.value
+        if (data?.screen === 'archive' && data.folder === 'inbox' && data.mailbox_id === id) void refreshFolder()
+    }
+    const stop = watch([page, changingQuery, listRefresh, path], refreshInboxAfterDelivery)
     let retry: ReturnType<typeof setTimeout> | undefined
     let unsubscribe: (() => void) | undefined
     function subscribe() {
@@ -464,7 +477,11 @@ watch(ownerMailbox, (id, _, onCleanup) => {
         unsubscribe = subscribeMailbox(echo!, id!, {
             ready() { void refreshFolder() },
             disconnected() {},
-            delivery() {},
+            delivery() {
+                if (document.hidden) return
+                deliveryPending = true
+                refreshInboxAfterDelivery()
+            },
             folderChanged(epoch) {
                 const data = page.value
                 if (data?.screen !== 'archive' && data?.screen !== 'message') return
@@ -480,7 +497,7 @@ watch(ownerMailbox, (id, _, onCleanup) => {
         })
     }
     subscribe()
-    onCleanup(() => { clearTimeout(retry); unsubscribe?.() })
+    onCleanup(() => { stop(); clearTimeout(retry); unsubscribe?.() })
 })
 
 async function logout() {

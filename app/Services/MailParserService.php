@@ -6,16 +6,18 @@ use App\DTO\ParsedMail;
 use Dom\HTMLDocument;
 use League\Uri\Uri;
 use ZBateson\MailMimeParser\Header\AddressHeader;
+use ZBateson\MailMimeParser\IMessage;
 use ZBateson\MailMimeParser\MailMimeParser;
 use ZBateson\MailMimeParser\Message\IMessagePart;
 use ZBateson\MailMimeParser\Message\IMimePart;
 
 class MailParserService
 {
+    public const TEXT_MIME_TYPES = ['text/plain', 'text/html'];
+
     public function parse(string $raw): ParsedMail
     {
-        $message = (new MailMimeParser)->parse($raw, false);
-        $this->applyDigestDefaults($message);
+        $message = $this->parseOriginal($raw);
         [$email, $name] = $this->sender($message);
 
         $attachments = [];
@@ -91,7 +93,7 @@ class MailParserService
         $root = $matchesParent && $parentType === 'multipart/related' ? $this->relatedRoot($container) : null;
         foreach ($container->getChildParts() as $part) {
             if ($matchesParent && $part !== $root && $part->getContentDisposition() === 'inline'
-                && in_array($part->getContentType(), ['text/plain', 'text/html'], true)
+                && in_array($part->getContentType(), self::TEXT_MIME_TYPES, true)
                 && $part->getFilename() !== null && $part->getFilename() !== '') {
                 yield $part;
             } elseif ($part instanceof IMimePart) {
@@ -109,6 +111,21 @@ class MailParserService
 
         return $container->getChild(0, fn (IMessagePart $child) => trim($child->getContentId() ?? '', '<>') === $start)
             ?? $container->getChild(0);
+    }
+
+    /** @param resource|string $original */
+    private function parseOriginal(mixed $original): IMessage
+    {
+        $message = (new MailMimeParser)->parse($original, false);
+        $this->applyDigestDefaults($message);
+
+        return $message;
+    }
+
+    /** @param resource|string $original */
+    public function originalBodyText(mixed $original): ?string
+    {
+        return $this->bodyText($this->parseOriginal($original));
     }
 
     /**
@@ -255,7 +272,11 @@ class MailParserService
             return null;
         }
         $type = $part->getContentType();
-        if ($plainOnly && ($type === 'multipart/digest' || (! $relatedRoot && ($part->getFilename() ?? '') !== ''))) {
+        if ($plainOnly && $type === 'multipart/digest') {
+            return null;
+        }
+        if (! $relatedRoot && $part->getParent() !== null && ($plainOnly || in_array($type, self::TEXT_MIME_TYPES, true))
+            && ($part->getFilename() ?? '') !== '') {
             return null;
         }
         if ($type === 'text/plain') {

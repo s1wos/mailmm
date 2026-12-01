@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { createPinia } from 'pinia'
+import type { Plugin } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { PanelUser } from '../../resources/js/panel/types.ts'
-import { loadComponent, mountSsrComponent } from './vueFixture.ts'
+import { loadComponent, loadModule, mountSsrComponent } from './vueFixture.ts'
 
 const admin = { id: 1, email: 'admin@example.test', is_admin: true }
 const owner = { id: 2, email: 'owner@example.test', is_admin: false }
@@ -36,7 +37,7 @@ function firstOfTwoPages(rowExpiry: string) {
     }
 }
 
-async function openPanel(t: TestContext, path: string) {
+async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
     const PanelPage = await loadComponent('/resources/js/panel/PanelPage.vue')
     const router = createRouter({
         history: createMemoryHistory(),
@@ -61,7 +62,7 @@ async function openPanel(t: TestContext, path: string) {
 
     const { html, unmount, state } = mountSsrComponent<{
         archiveSearch: { edit: (text: string) => void, submit: () => void }
-    }>(PanelPage, {}, createPinia(), router)
+    }>(PanelPage, {}, createPinia(), router, ...plugins)
     t.after(() => {
         unmount()
         Reflect.deleteProperty(globalThis, 'window')
@@ -280,6 +281,71 @@ test('returning to the original search hides its old empty state until the new r
     assert.doesNotMatch(await panel.html(), /class="count"|Писем по этому запросу нет/)
     await panel.respond(original, { ...archive(admin), listQuery: { search: 'original' } })
     assert.match(await panel.html(), /Писем по этому запросу нет/)
+})
+
+async function openSubscribedPanel(t: TestContext, path: string, initial: object) {
+    const { realtimeKey } = await loadModule('/resources/js/bootstrap.ts')
+    let ready!: () => void
+    let delivery!: (data: { id: number }) => void
+    const channel = {
+        subscribed(callback: () => void) { ready = callback; return this },
+        error() { return this },
+        listen(name: string, callback: typeof delivery) {
+            if (name === '.message.received') delivery = callback
+            return this
+        },
+    }
+    const echo = { private: () => channel, leave() {}, connector: { onConnectionChange: () => () => {} } }
+    const panel = await openPanel(t, path, app => { app.provide(realtimeKey, { echo }) })
+    await panel.respond(path, initial)
+    ready()
+    await panel.respond(path, initial)
+    return { ...panel, deliver: (id: number) => delivery({ id }) }
+}
+
+const inboxPage = { ...archive(owner), mailbox_id: 8, can_manage_trash: true, folder: 'inbox', serverTime: beforeExpiry, nextExpiryAt: null }
+
+test('live deliveries refresh the open owner inbox, including one received during the read', async t => {
+    const panel = await openSubscribedPanel(t, '/admin', inboxPage)
+    panel.deliver(25)
+    panel.deliver(26)
+    panel.deliver(27)
+    assert.deepEqual(panel.requests.map(request => request.path), ['/admin'])
+    assert.match(await panel.html(), /class="count">0</)
+    await panel.respond('/admin', { ...inboxPage, messages: { ...emptyList, total: 1, data: pageOfLetters(1, later) } })
+    await panel.respond('/admin', { ...inboxPage, messages: { ...emptyList, total: 2, data: pageOfLetters(2, later) } })
+    assert.match(await panel.html(), /class="count">2</)
+    assert.deepEqual(panel.requests, [])
+})
+
+test('a delivery during owner search preserves the visible list and reconciles the arriving page', async t => {
+    const previous = { ...emptyList, total: 1, data: pageOfLetters(1, later) }
+    const panel = await openSubscribedPanel(t, '/admin', { ...inboxPage, messages: previous })
+    const path = '/admin?q=new'
+    await panel.router.push(path)
+    panel.deliver(27)
+    assert.deepEqual(panel.requests.map(request => request.path), [path])
+    assert.match(await panel.html(), /Letter 26/)
+    const search = { ...inboxPage, q: 'new', listQuery: { q: 'new' } }
+    await panel.respond(path, search)
+    await panel.respond(path, { ...search, messages: { ...previous, data: [{ ...previous.data[0], id: 27, subject: 'new arrival' }] } })
+    assert.match(await panel.html(), /new arrival/)
+    assert.deepEqual(panel.requests, [])
+})
+
+test('deliveries leave the open trash unchanged', async t => {
+    const panel = await openSubscribedPanel(t, '/admin?folder=trash', { ...inboxPage, folder: 'trash' })
+    panel.deliver(27)
+    assert.deepEqual(panel.requests, [])
+})
+
+test('deliveries leave the open letter unchanged', async t => {
+    const detail = { screen: 'message', user: owner, mailbox_id: 8, can_manage_trash: true,
+        serverTime: beforeExpiry, letter: { ...pageOfLetters(1, later)[0], body_text: 'Current letter', attachments: [] },
+        forwards: [], backUrl: '/admin' }
+    const panel = await openSubscribedPanel(t, '/admin/messages/26', detail)
+    panel.deliver(28)
+    assert.deepEqual(panel.requests, [])
 })
 
 test('reconnecting an owner panel re-reads the selected folder and its count', async t => {

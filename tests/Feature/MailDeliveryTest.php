@@ -474,7 +474,7 @@ class MailDeliveryTest extends TestCase
         $delivered = Message::query()->retained()->sole();
         self::assertSame($pending->id, $delivered->id);
         self::assertSame('Sender', $delivered->from_name);
-        self::assertStringContainsString('Additional note.', $delivered->body_text);
+        self::assertSame("Hello & welcome!\nSecond line.", $delivered->body_text);
         self::assertSame('<p>Previously stored HTML</p>', $delivered->body_html);
         self::assertCount(3, $delivered->attachments);
         self::assertSame('Additional note.', $disk->get($delivered->attachments[2]['path']));
@@ -568,6 +568,25 @@ class MailDeliveryTest extends TestCase
 
         $this->assertLessThanOrEqual(10, $queries->count());
         $this->assertDatabaseEmpty('messages');
+    }
+
+    public function test_prune_removes_the_unfinished_original_of_an_expired_pending_message(): void
+    {
+        $key = hash('sha256', self::RAW);
+        $message = Message::create([
+            'recipient' => 'archive@mail.test', 'from' => 'sender@example.org',
+            'received_at' => now()->subDays(Message::RETENTION_DAYS + 1), 'is_pending' => true,
+            'delivery_key' => $key, 'raw_path' => Message::originalPath($key),
+        ]);
+        $temporary = $message->raw_path.'.writing';
+        $disk = Storage::disk('local');
+        $disk->put($temporary, self::RAW);
+        $disk->assertExists($temporary);
+
+        $this->artisan('mail:prune')->assertSuccessful();
+
+        $this->assertModelMissing($message);
+        $disk->assertMissing($temporary);
     }
 
     public function test_prune_keeps_the_row_for_retry_after_partial_filesystem_failure(): void

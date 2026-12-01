@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Email;
 use App\Models\MailboxDomain;
 use App\Models\Message;
+use App\Models\User;
 use App\Services\EmailGeneratorService;
 use App\Services\MailboxSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -269,6 +270,41 @@ class MailboxTest extends TestCase
                 }
             }
         }
+    }
+
+    public function test_active_panel_session_survives_the_browser_deadline_and_a_delayed_read_cannot_replace_a_new_login(): void
+    {
+        config(['session.lifetime' => 10]);
+        $this->travelTo(now()->startOfHour());
+        $owner = User::factory()->create();
+        $owner->mailbox()->create(['email' => $owner->email]);
+        $admin = User::factory()->create(['is_admin' => true]);
+        $login = $this->postJson('/admin/login', ['email' => $owner->email, 'password' => 'password'])->assertOk();
+        $browser = function (TestResponse ...$responses): void {
+            $this->app['auth']->forgetGuards();
+            $this->useBrowserCookies(...$responses);
+        };
+
+        $this->travel(6)->minutes();
+        $browser($login);
+        $read = $this->getJson('/admin/session')->assertJsonPath('user.id', $owner->id);
+        $this->travel(5)->minutes();
+        $browser($login, $read);
+        $delayed = $this->getJson('/admin/session')->assertJsonPath('user.id', $owner->id);
+        $browser($login, $read);
+        $this->app->instance('env', 'local');
+        $csrf = 'XSRF-TOKEN_active_'.now()->startOfHour()->addMinutes(20)->timestamp;
+        $logout = $this->postJson('/admin/logout', headers: ['X-XSRF-TOKEN' => $this->unencryptedCookies[$csrf]])->assertOk();
+        $browser($login, $read, $logout, $delayed);
+        $this->getJson('/admin/session')->assertJsonPath('user', null);
+        $browser($login, $read, $logout);
+        $newLogin = $this->postJson('/admin/login', ['email' => $admin->email, 'password' => 'password'],
+            ['X-XSRF-TOKEN' => $this->unencryptedCookies['XSRF-TOKEN']])->assertOk();
+        $browser($login, $read, $logout, $newLogin, $delayed);
+        $this->getJson('/admin/session')->assertJsonPath('user.id', $admin->id);
+        $this->travel(11)->minutes();
+        $browser($login, $read, $logout, $newLogin, $delayed);
+        $this->getJson('/admin/session')->assertJsonPath('user', null);
     }
 
     public function test_rotation_and_deletion_close_old_addresses_and_keep_the_archive(): void

@@ -46,7 +46,7 @@ class MailParserTest extends TestCase
             ."Content-Transfer-Encoding: base64\r\n\r\n".base64_encode($bytes)."\r\n--parts--\r\n";
 
         $mail = (new MailParserService)->parse($raw);
-        self::assertStringContainsString('See notes.', $mail->bodyText);
+        self::assertSame('See notes.', $mail->bodyText);
         self::assertSame([['filename' => 'notes.txt', 'mime' => 'text/plain', 'content' => $bytes]], $mail->attachments);
     }
 

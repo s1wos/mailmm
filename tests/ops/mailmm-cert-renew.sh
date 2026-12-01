@@ -19,6 +19,10 @@ case " $* " in
                 touch "$STATE_DIRECTORY/${marker##*/}"
             done
         fi ;;
+    *' exec -T nginx nginx -t ')
+        [ "${NGINX_TEST:-ok}" = ok ] ;;
+    *' exec -T nginx nginx -s reload ')
+        [ "${NGINX_RELOAD:-ok}" = ok ] ;;
     ' ps '* )
         if [ "$OUTBOUND_STATE" = running ]; then
             echo outbound-id
@@ -34,8 +38,14 @@ esac
 SH
 chmod +x "$scratch/docker"
 
+nginx_calls() {
+    sed -n 's/^compose .* exec -T nginx nginx //p' "$scratch/calls"
+}
+
 ISSUE_CERT=yes OUTBOUND_STATE=stopped OUTBOUND_RELOAD=fail sh "$root/ops/systemd/mailmm-cert-renew"
 test -z "$(find "$scratch" -name '*.pending' -print)"
+test "$(nginx_calls)" = "-t
+-s reload"
 test "$(grep -c 'exec -T smtp postfix reload' "$scratch/calls")" -eq 1
 if grep -q '^exec outbound-id postfix reload$' "$scratch/calls"; then
     exit 1
@@ -54,3 +64,25 @@ ISSUE_CERT=no OUTBOUND_STATE=running OUTBOUND_RELOAD=ok sh "$root/ops/systemd/ma
 test -z "$(find "$scratch" -name '*.pending' -print)"
 test "$(grep -c 'exec -T smtp postfix reload' "$scratch/calls")" -eq 1
 test "$(grep -c '^exec outbound-id postfix reload$' "$scratch/calls")" -eq 2
+
+touch "$scratch/nginx.pending"
+: > "$scratch/calls"
+if ISSUE_CERT=no NGINX_TEST=fail sh "$root/ops/systemd/mailmm-cert-renew"; then
+    exit 1
+fi
+test -f "$scratch/nginx.pending"
+test "$(nginx_calls)" = "-t"
+
+: > "$scratch/calls"
+if ISSUE_CERT=no NGINX_RELOAD=fail sh "$root/ops/systemd/mailmm-cert-renew"; then
+    exit 1
+fi
+test -f "$scratch/nginx.pending"
+test "$(nginx_calls)" = "-t
+-s reload"
+
+: > "$scratch/calls"
+ISSUE_CERT=no sh "$root/ops/systemd/mailmm-cert-renew"
+test ! -f "$scratch/nginx.pending"
+test "$(nginx_calls)" = "-t
+-s reload"

@@ -986,6 +986,10 @@ test('owner search keeps its page across reading and updates counts after trash 
         await expect(owner.getByText('Писем по этому запросу нет')).toBeVisible()
         await owner.getByRole('link', { name: 'Сбросить' }).click()
         await expect(count).toHaveText('56')
+
+        await deliver(stack.smtp, email, { subject: 'Live owner delivery', text: 'Delivered while the inbox is open.' })
+        await expect(count).toHaveText('57', { timeout: 15_000 })
+        await expect(owner.getByRole('link', { name: /Live owner delivery/ })).toBeVisible()
     } finally {
         resumeRefresh.resolve()
         await owner.close()

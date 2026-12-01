@@ -34,11 +34,15 @@ class MailDeliveryService
         $parsed = $this->parser->parse($raw);
         $files = [];
         foreach ($parsed->attachments as $i => $attachment) {
-            $files[] = [
+            $file = [
                 ...Arr::only($attachment, ['filename', 'mime']),
                 'path' => 'mail/'.substr($key, 0, 2).'/'.$key.'-'.$i,
                 'size' => strlen($attachment['content']),
             ];
+            if (in_array($attachment['mime'], MailParserService::TEXT_MIME_TYPES, true)) {
+                $file['body_text_checked'] = true;
+            }
+            $files[] = $file;
         }
 
         $original = [

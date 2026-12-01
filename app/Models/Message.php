@@ -91,6 +91,20 @@ class Message extends Model
 
     public function readableBody(): ?string
     {
+        // Older manifests may list text attachments whose contents also ended up in the archived body.
+        if ($this->hasOriginal() && array_any($this->attachments ?? [], static fn (array $file) =>
+            ! isset($file['body_text_checked']) && in_array($file['mime'] ?? null, MailParserService::TEXT_MIME_TYPES, true))) {
+            $stream = $this->openVerifiedOriginal();
+            if ($stream !== null) {
+                try {
+                    return app(MailParserService::class)->originalBodyText($stream);
+                } catch (\Exception|\ValueError) {
+                    // Fall back to the archived body if its original cannot be parsed.
+                } finally {
+                    fclose($stream);
+                }
+            }
+        }
         if ($this->delivery_key === null && trim($this->body_text ?? '') === '' && $this->body_html !== null && $this->body_html !== '') {
             return MailParserService::readableHtml($this->body_html);
         }

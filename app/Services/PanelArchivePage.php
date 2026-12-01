@@ -60,7 +60,8 @@ final class PanelArchivePage
             $query->where(fn (Builder $visible) => $visible->whereNull('inbox_revision')->orWhere('inbox_revision', '<=', $maxRevision));
         }
         $backward = $position['backward'] ?? false;
-        $offset = ($page - 1) * self::PER_PAGE;
+        $offset = $page - 1 > intdiv(PHP_INT_MAX, self::PER_PAGE)
+            ? PHP_INT_MAX : ($page - 1) * self::PER_PAGE;
         $rows = self::rows($query, $position, $offset, $total);
         $expected = min(self::PER_PAGE + 1, $backward ? $page * self::PER_PAGE : max(0, $total - $offset));
         // Publication can change a different page while leaving this window exactly 25 rows long.
