@@ -48,14 +48,26 @@ The service is live at **[mailmm.my](https://mailmm.my/)**.
 
 ## 🚀 Getting Started
 
-With Docker and Docker Compose installed, clone the repo and enter the project directory.
+Install Docker with the Compose plugin and `just` 1.44 or newer. Check your version with `just --version`. [Install just for your platform](https://just.systems/man/en/packages.html).
 
 ```bash
 git clone https://github.com/s1wos/mailmm.git
 cd mailmm
+just init
 ```
 
-On Linux or macOS, run `sh d init`. On Windows, run `.\d.bat init` in PowerShell. The script creates `.env`, generates credentials, builds the images, and starts the services.
+`just init` creates `.env`, generates credentials, builds the images, and starts the services. After setup, run `just` to start the project. The same commands work in PowerShell on Windows and in a terminal on Linux or macOS.
+
+If PowerShell and WSL share a checkout, run the first `just init` from WSL so your Linux user owns `.env`.
+
+| Action | Command |
+| --- | --- |
+| Check service status | `just ps` |
+| View SMTP logs | `just logs smtp` |
+| Run an Artisan command | `just exec app php artisan about` |
+| Stop the project | `just down` |
+| Run another Compose command | `just compose config --services` |
+| List available commands | `just --list` |
 
 Open the [local inbox](http://localhost:8080/). To test mail delivery, send a message to the address shown in the inbox through the local SMTP server at `127.0.0.1:2525`.
 
