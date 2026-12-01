@@ -28,7 +28,7 @@ $vite = app(Vite::class);
     <link rel="icon" type="image/svg+xml" href="<?= e($vite->asset('resources/images/mailmm.svg')) ?>" sizes="any">
     <?= $vite(['resources/css/mailmm-theme.css', 'resources/js/app.ts']) ?>
     <link rel="stylesheet" id="public-css" href="<?= e($vite->asset('resources/css/app.css')) ?>" media="<?= $panel ? 'not all' : 'all' ?>">
-    <link rel="stylesheet" id="panel-css" <?= $panel ? 'href' : 'data-href' ?>="<?= e(asset('panel.css')) ?>" media="<?= $panel ? 'all' : 'not all' ?>">
+    <link rel="stylesheet" id="panel-css" <?= $panel ? 'href' : 'data-href' ?>="<?= e($vite->asset('resources/css/panel.css')) ?>" media="<?= $panel ? 'all' : 'not all' ?>">
 </head>
 <body>
     <div id="app"><?php if ($page) {

@@ -75,15 +75,25 @@ function clearSearch() {
     </details>
     <ForwardingRuleForm v-if="!page.user.is_admin && !trash && page.forwarding" :key="page.user.id" :rule="page.forwarding"
         :server-time="page.serverTime" @updated="$emit('ruleUpdated', $event)" @refresh="$emit('retry')" />
-    <form v-if="page.user.is_admin || (page.searchEnabled && !trash)" class="card search-form" method="get" :action="listPath" @submit.prevent="search">
-        <label :for="filterName">{{ page.user.is_admin ? 'Поиск по теме или получателю' : 'Тема или отправитель' }}</label>
+    <form v-if="page.user.is_admin || (page.searchEnabled && !trash)" class="search-form" :class="{ card: !page.user.is_admin }" role="search" method="get" :action="listPath" @submit.prevent="search">
+        <div class="search-caption">
+            <label :for="filterName">{{ page.user.is_admin ? 'Поиск по теме или получателю' : 'Тема или отправитель' }}</label>
+            <p v-if="page.user.is_admin" id="archive-search-hint" class="hint" role="status">
+                <template v-if="searchStatus === 'loading'">Ищем письма…</template>
+                <template v-else-if="searchStatus === 'failed'">
+                    Не удалось обновить список писем.
+                    <button type="button" class="text-action" @click="$emit('search')">Повторить</button>
+                </template>
+                <template v-else>От 2 символов</template>
+            </p>
+        </div>
         <div class="search-row">
             <span class="input-icon">
                 <PanelIcon name="search" />
                 <input :id="filterName" ref="searchInput" v-model="field" :name="filterName" :type="page.user.is_admin ? 'text' : 'search'"
                     :role="page.user.is_admin ? 'searchbox' : undefined" enterkeyhint="search"
                     :aria-describedby="page.user.is_admin ? 'archive-search-hint' : undefined"
-                    :placeholder="page.user.is_admin ? 'Слово из темы или начало адреса' : 'Тема, имя или email'" :maxlength="page.user.is_admin ? 254 : 200"
+                    :placeholder="page.user.is_admin ? 'Слово или начало адреса' : 'Тема, имя или email'" :maxlength="page.user.is_admin ? 254 : 200"
                     @keydown.esc="page.user.is_admin && clearSearch()">
                 <button v-if="page.user.is_admin && field" class="search-clear" type="button" aria-label="Очистить поиск" title="Очистить поиск" @click="clearSearch">
                     <X class="icon" aria-hidden="true" />
@@ -92,14 +102,6 @@ function clearSearch() {
             <button v-if="!page.user.is_admin" class="button primary" type="submit">Найти</button>
             <RouterLink v-if="!page.user.is_admin && activeFilter" class="text-action" :to="listPath">Сбросить</RouterLink>
         </div>
-        <p v-if="page.user.is_admin" id="archive-search-hint" class="hint" role="status">
-            <template v-if="searchStatus === 'loading'">Ищем письма…</template>
-            <template v-else-if="searchStatus === 'failed'">
-                Не удалось обновить список писем.
-                <button type="button" class="text-action" @click="$emit('search')">Повторить</button>
-            </template>
-            <template v-else>От 2 символов</template>
-        </p>
     </form>
     <section v-if="!searchStatus || page.messages.data.length" class="card mail-card">
         <div class="card-heading">

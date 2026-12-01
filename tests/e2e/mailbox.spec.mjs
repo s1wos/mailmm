@@ -123,13 +123,12 @@ test('panel.css is requested only when entering the panel and reused on repeat v
     function observePanelStyles(tab) {
         const requests = []
         tab.on('request', request => {
-            if (new URL(request.url()).pathname === '/panel.css') requests.push(request)
+            if (/^\/build\/assets\/panel-[\w-]+\.css$/.test(new URL(request.url()).pathname)) requests.push(request)
         })
         return requests
     }
     function panelStyles(tab) {
-        return tab.locator('link[rel~="stylesheet"][href]').evaluateAll(links => links
-            .filter(link => new URL(link.href).pathname === '/panel.css')
+        return tab.locator('#panel-css[href]').evaluateAll(links => links
             .map(link => !link.disabled && matchMedia(link.media || 'all').matches))
     }
 
@@ -206,9 +205,11 @@ test('the fingerprinted entry script is compressed and cached independently of t
     expect(compressed.body.length).toBeLessThan(plain.body.length)
     expect(gunzipSync(compressed.body).equals(plain.body)).toBe(true)
     expect(html.headers()['cache-control'] ?? '').not.toContain('max-age=31536000')
-    const panelStyles = await page.request.get(stack.url + '/panel.css')
+    const panelUrl = new URL(await page.locator('#panel-css').getAttribute('data-href'), stack.url)
+    expect(panelUrl.pathname).toMatch(/^\/build\/assets\/panel-[\w-]+\.css$/)
+    const panelStyles = await page.request.get(panelUrl.href)
     expect(panelStyles.status()).toBe(200)
-    expect(panelStyles.headers()['cache-control'] ?? '').not.toContain('max-age=31536000')
+    expect(panelStyles.headers()['cache-control']).toContain('max-age=31536000')
 })
 
 // Warm the disposable proxy cache so the real authenticated image route can serve an
@@ -1334,6 +1335,27 @@ test('the panel navigation stays in place while switching sections with differen
     expect(await navigation.boundingBox()).toEqual(initial)
 })
 
+async function expectArchiveSearchAlignment(search) {
+    const field = await search.boundingBox()
+    const control = search.locator('..')
+    const lens = await control.locator(':scope > svg').boundingBox()
+    const clear = await control.getByRole('button', { name: 'Очистить поиск' }).boundingBox()
+    const centerY = box => box.y + box.height / 2
+    for (const icon of [lens, clear]) {
+        expect(Math.abs(centerY(icon) - centerY(field))).toBeLessThanOrEqual(1)
+    }
+    expect(clear.height).toBeGreaterThanOrEqual(44)
+    expect(clear.width).toBeGreaterThanOrEqual(44)
+    expect(clear.height).toBeLessThanOrEqual(field.height)
+    expect(clear.x + clear.width).toBeLessThanOrEqual(field.x + field.width)
+    const [start, end] = await search.evaluate(input => {
+        const style = getComputedStyle(input)
+        return [parseFloat(style.paddingInlineStart), parseFloat(style.paddingInlineEnd)]
+    })
+    expect(field.x + start).toBeGreaterThan(lens.x + lens.width)
+    expect(field.x + field.width - end).toBeLessThanOrEqual(clear.x)
+}
+
 test('administrator archive searches while typing and keeps focus when replies arrive out of order', async ({ page, stack }) => {
     stack.sql(`INSERT INTO messages (recipient, "from", subject, received_at) VALUES
         ('team@example.test', 'sender@example.test', 'First archive', now()),
@@ -1370,6 +1392,7 @@ test('administrator archive searches while typing and keeps focus when replies a
         expect(requests).toEqual([])
         await expect(letters).toHaveCount(3)
         expect((await search.boundingBox()).width).toBe(initialWidth)
+        await expectArchiveSearchAlignment(search)
 
         await search.pressSequentially('R')
         await page.clock.runFor(400)
@@ -1419,6 +1442,10 @@ test('the filtered archive keeps its place when paging and returning from a lett
     await page.goto(stack.url + '/admin/archive?recipient=' + recipient)
     const search = page.getByLabel('Поиск по теме или получателю')
     await expect(search).toHaveValue(recipient)
+    await expectArchiveSearchAlignment(search)
+    const smallFont = await page.addStyleTag({ content: ':root { font-size: 12px }' })
+    await expectArchiveSearchAlignment(search)
+    await smallFont.evaluate(style => style.remove())
     const field = await search.boundingBox()
     const row = await page.locator('.search-row').boundingBox()
     expect(Math.abs(field.width - row.width)).toBeLessThanOrEqual(1)

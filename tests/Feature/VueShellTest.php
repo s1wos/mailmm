@@ -16,7 +16,7 @@ class VueShellTest extends TestCase
             $response->assertSee('name="robots" content="'.($path === '/admin/login' ? 'noindex' : 'index,follow').'"', false);
             $document = new \DOMDocument;
             $document->loadHTML($response->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING);
-            $assets = (new \DOMXPath($document))->query('//link[contains(@href, "/panel.css")]');
+            $assets = (new \DOMXPath($document))->query('//link[@id="panel-css" and @href]');
             $this->assertCount($path === '/admin/login' ? 1 : 0, $assets, $path);
         }
     }
@@ -77,6 +77,7 @@ class VueShellTest extends TestCase
                 ->assertSee('http://127.0.0.1:5173/@vite/client', false)
                 ->assertSee('http://127.0.0.1:5173/resources/js/app.ts', false)
                 ->assertSee('http://127.0.0.1:5173/resources/css/app.css', false)
+                ->assertSee('data-href="http://127.0.0.1:5173/resources/css/panel.css"', false)
                 ->assertSee('name="reverb-key" content="browser-test-key"', false);
         } finally {
             unlink($hotFile);

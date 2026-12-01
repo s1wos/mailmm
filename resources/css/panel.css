@@ -88,7 +88,7 @@ h2 { font-size: 1.05rem; line-height: 1.35; font-weight: 700; letter-spacing: -.
 .metric-value { display: block; font-size: clamp(1.65rem, 2.4vw, 2.1rem); line-height: 1.25; letter-spacing: -.035em; font-weight: 720; font-variant-numeric: tabular-nums; margin-top: .25rem; overflow-wrap: anywhere; }
 .metric small { display: block; color: var(--muted); font-size: .72rem; margin-top: .28rem; }
 .chart-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 1rem; margin-bottom: 1rem; }
-.chart-card, .split-card, .mail-card, .boxes-card, .form-card, .search-form, .message-card { padding: clamp(1.05rem, 1.6vw, 1.5rem); }
+.chart-card, .split-card, .mail-card, .boxes-card, .form-card, .card.search-form, .message-card { padding: clamp(1.05rem, 1.6vw, 1.5rem); }
 .chart-card .card-heading { margin-bottom: .3rem; }
 .chart-legend, .chart-legend > span, .distribution-legend dt { display: flex; align-items: center; gap: .4rem; }
 .chart-legend { flex-wrap: wrap; gap: .95rem; font-size: .7rem; color: var(--muted); }
@@ -163,14 +163,44 @@ input:not([type=hidden]):not([type=checkbox]), select { width: 100%; min-width: 
 input::placeholder { color: #71798d; }
 input[aria-invalid=true]:not([type=hidden]):not([type=checkbox]):not(:focus), select[aria-invalid=true]:not(:focus) { border-color: #a52f34; }
 input:not([type=hidden]):not([type=checkbox]):focus-visible, select:focus-visible { border-color: var(--mm-focus, var(--primary)); }
-.input-icon { position: relative; flex: 1; min-width: 0; }
-.input-icon > .icon { position: absolute; top: 50%; left: .75rem; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
-.input-icon > input:not([type=hidden]):not([type=checkbox]) { padding-left: 2.35rem; }
-.input-icon > input[role=searchbox] { padding-right: 2.8rem; }
-.search-clear { position: absolute; top: 50%; right: .3rem; transform: translateY(-50%); display: grid; place-items: center; width: 2.1rem; height: 2.1rem; padding: 0; border: 0; border-radius: .5rem; background: transparent; color: var(--muted); }
-.search-clear:is(:hover, :focus-visible) { background: var(--soft); color: var(--primary); }
-.search-form .hint .text-action { display: inline; padding: 0; font: inherit; }
 .search-form { margin-bottom: 1rem; }
+.search-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: .125rem .75rem; margin-bottom: .375rem; }
+.search-caption :is(label, .hint) { margin: 0; }
+.search-caption .text-action { display: inline; padding: 0; background: transparent; font: inherit; text-decoration: underline; }
+.input-icon { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
+.input-icon > * { grid-area: 1 / 1; }
+.input-icon > .icon { z-index: 1; justify-self: start; margin-inline-start: .875rem; color: var(--muted); pointer-events: none; }
+.input-icon > input:not([type=hidden]):not([type=checkbox]) { padding-inline-start: 2.625rem; }
+.input-icon > input[role=searchbox] {
+    min-height: max(48px, 3rem);
+    padding-inline-end: max(50px, 3.125rem);
+    border-color: #878da0;
+    border-radius: .75rem;
+    font-size: 1rem;
+}
+.input-icon > input[role=searchbox]:focus-visible { outline: 2px solid var(--mm-focus); outline-offset: -2px; }
+.input-icon:focus-within > .icon { color: var(--primary); }
+.search-clear {
+    z-index: 1;
+    justify-self: end;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-inline-end: 2px;
+    padding: 0;
+    border: 0;
+    border-radius: calc(.75rem - 2px);
+    color: var(--muted);
+    background: transparent;
+    -webkit-tap-highlight-color: transparent;
+}
+.search-clear > .icon { width: 1rem; height: 1rem; }
+@media (hover: hover) {
+    .search-clear:hover { background: var(--soft); color: var(--primary); }
+}
+.search-clear:focus-visible { outline: 2px solid var(--mm-focus); outline-offset: -3px; background: var(--soft); color: var(--primary); }
+.search-clear:active { background: var(--primary); color: var(--paper); }
 .owner-password { margin-bottom: 1rem; }
 .owner-password .stack-form { margin-top: .65rem; }
 .search-row, .pager, .key-options summary, .login-domain { display: flex; gap: .55rem; align-items: center; }
