@@ -418,8 +418,7 @@ export const useEmailStore = defineStore('email', () => {
             if (!messages.value.some(message => message.id === selectedId.value)) closeMessage()
         }
         if (!mailbox.value?.expires_at || Date.parse(mailbox.value.expires_at) > now) return false
-        revision++
-        clear()
+        resetSession()
         return true
     }
 

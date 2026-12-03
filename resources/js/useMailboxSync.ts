@@ -218,7 +218,7 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
 
     function tick() {
         now.value = store.serverNow()
-        if (store.expire(now.value)) contextChanged()
+        if (store.expire(now.value)) reloadContext()
         else if (store.grantExpiresAt !== null && store.grantExpiresAt <= now.value) {
             if (store.mailbox?.expires_at === null) reauthorize()
             else contextChanged()

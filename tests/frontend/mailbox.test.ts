@@ -344,14 +344,16 @@ test('a session rotated in another tab never shows its letters under the previou
     assert.deepEqual(store.messages, [message])
 })
 
-test('expiry clears cached mail and selection even while offline', async (t) => {
+test('expiry clears cached mail, selection and panel access even while offline', async (t) => {
     t.mock.method(globalThis, 'fetch', async (url: string) => url === '/api/email' ? address(first) : list(first.id))
     const store = useEmailStore()
     await store.refresh()
     store.selectedId = message.id
+    store.panelUrl = '/admin/login'
     assert.equal(store.expire(Date.parse(first.expires_at)), true)
     assert.equal(store.mailbox, null)
     assert.equal(store.selectedId, null)
+    assert.equal(store.panelUrl, null)
     assert.deepEqual(store.messages, [])
 })
 

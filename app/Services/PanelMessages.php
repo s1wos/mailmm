@@ -13,11 +13,7 @@ final class PanelMessages
 {
     public static function for(User $user): Builder
     {
-        return self::restrictToUser(Message::retained(), $user);
-    }
-
-    private static function restrictToUser(Builder $query, User $user): Builder
-    {
+        $query = Message::retained();
         if (! $user->is_admin) {
             $query->whereIn('email_id', $user->mailbox()->activePermanent()->select('id'));
         }
