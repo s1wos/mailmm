@@ -25,11 +25,11 @@ class MailParserService
         [$email, $name] = $this->sender($message);
 
         $attachments = [];
-        $files = [
-            ...$message->getAllAttachmentParts(),
-            ...$this->namedInlineFiles($message, ['multipart/mixed', 'multipart/parallel']),
-            ...$this->namedInlineFiles($message, [self::MULTIPART_RELATED]),
-        ];
+        $files = $message->getAllAttachmentParts();
+        $relatedFiles = [];
+        $this->collectNamedInlineFiles($message, $files, $relatedFiles);
+        // Attachment URLs use list indexes. Keep related resources after mixed and parallel files.
+        array_push($files, ...$relatedFiles);
         $signature = $message->getSignaturePart();
         if ($signature && $message->getContentDisposition() !== 'attachment' && ! in_array($signature, $files, true)) {
             $files[] = $signature;
@@ -89,25 +89,34 @@ class MailParserService
         }
     }
 
-    private function namedInlineFiles(IMimePart $container, array $parentTypes): iterable
+    /**
+     * @param  list<IMessagePart>  $files
+     * @param  list<IMessagePart>  $relatedFiles
+     */
+    private function collectNamedInlineFiles(IMimePart $container, array &$files, array &$relatedFiles): void
     {
         if (! $container->isMultiPart() || $container->getContentDisposition() === 'attachment') {
             return;
         }
         $type = $container->getContentType();
-        $matchesParent = in_array($type, $parentTypes, true);
+        $isRelated = $type === self::MULTIPART_RELATED;
+        $acceptsInlineFiles = $isRelated || $type === 'multipart/mixed' || $type === 'multipart/parallel';
         $rootToExclude = null;
-        if ($matchesParent && $type === self::MULTIPART_RELATED) {
+        if ($isRelated) {
             $rootToExclude = $this->relatedRoot($container);
         }
 
         foreach ($container->getChildParts() as $part) {
-            if ($matchesParent && $part !== $rootToExclude && $part->getContentDisposition() === 'inline'
+            if ($acceptsInlineFiles && $part !== $rootToExclude && $part->getContentDisposition() === 'inline'
                 && in_array($part->getContentType(), self::TEXT_MIME_TYPES, true)
-                && $part->getFilename() !== null && $part->getFilename() !== '') {
-                yield $part;
+                && ($part->getFilename() ?? '') !== '') {
+                if ($isRelated) {
+                    $relatedFiles[] = $part;
+                } else {
+                    $files[] = $part;
+                }
             } elseif ($part instanceof IMimePart) {
-                yield from $this->namedInlineFiles($part, $parentTypes);
+                $this->collectNamedInlineFiles($part, $files, $relatedFiles);
             }
         }
     }

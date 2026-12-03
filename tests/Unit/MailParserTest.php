@@ -73,6 +73,25 @@ class MailParserTest extends TestCase
         }
     }
 
+    public function test_attachment_order_keeps_related_resources_after_mixed_and_parallel_files(): void
+    {
+        $raw = "Content-Type: multipart/signed; boundary=signed; protocol=\"application/pgp-signature\"\r\n\r\n"
+            ."--signed\r\nContent-Type: multipart/mixed; boundary=mix\r\n\r\n"
+            ."--mix\r\nContent-Type: multipart/related; boundary=rel; start=\"<page>\"\r\n\r\n"
+            ."--rel\r\nContent-Type: text/plain; name=resource.txt\r\n\r\nResource\r\n"
+            ."--rel\r\nContent-Type: text/html; name=index.html\r\nContent-ID: <page>\r\n\r\n<p>Page</p>\r\n--rel--\r\n"
+            ."--mix\r\nContent-Type: text/plain; name=first.txt\r\n\r\nFirst\r\n"
+            ."--mix\r\nContent-Type: multipart/parallel; boundary=par\r\n\r\n"
+            ."--par\r\nContent-Type: text/plain; name=parallel.txt\r\n\r\nParallel\r\n--par--\r\n"
+            ."--mix\r\nContent-Type: text/plain; name=last.txt\r\n\r\nLast\r\n"
+            ."--mix\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=data.bin\r\n\r\nData\r\n--mix--\r\n"
+            ."--signed\r\nContent-Type: application/pgp-signature; name=signature.asc\r\n\r\nSignature\r\n--signed--\r\n";
+
+        $mail = (new MailParserService)->parse($raw);
+        self::assertSame(['data.bin', 'first.txt', 'parallel.txt', 'last.txt', 'resource.txt', 'signature.asc'],
+            array_column($mail->attachments, 'filename'));
+    }
+
     public function test_html_layout_preserves_table_cells_block_boundaries_and_image_alt_text(): void
     {
         $html = 'Receipt<div>Order details</div>'
