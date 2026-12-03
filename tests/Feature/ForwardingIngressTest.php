@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\DTO\PostfixReceipt;
+use App\Events\NewMessageReceived;
 use App\Exceptions\ForwardingCheckFailed;
 use App\Models\Email;
 use App\Models\MailboxForwardingRule;
@@ -15,7 +16,9 @@ use App\Services\MailDeliveryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\ParallelTesting;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -102,6 +105,21 @@ final class ForwardingIngressTest extends TestCase
         self::assertFalse($letter->is_pending);
         self::assertSame('ingress_unavailable', MailForward::sole()->error_code);
         Http::assertNothingSent();
+    }
+
+    public function test_forwarding_log_failure_still_publishes_one_notification_on_repeated_delivery(): void
+    {
+        config(['queue.default' => 'sync']);
+        Event::fake([NewMessageReceived::class]);
+        Log::shouldReceive('log')->once()->andThrow(new \RuntimeException('Log unavailable'));
+
+        $mail = $this->ingest(null);
+
+        self::assertFalse($mail->is_pending);
+        $this->assertDatabaseCount('mail_forwards', 1);
+        $this->assertDatabaseHas('mail_forwards', ['message_id' => $mail->id, 'status' => 'failed', 'error_code' => 'ingress_unavailable']);
+        Event::assertDispatchedTimes(NewMessageReceived::class, 1);
+        Event::assertDispatched(NewMessageReceived::class, fn ($event) => $event->broadcastWith()['id'] === $mail->id);
     }
 
     public function test_the_forwarding_mailbox_is_locked_only_after_the_original_and_attachments_are_ready(): void

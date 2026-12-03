@@ -50,6 +50,29 @@ class MailParserTest extends TestCase
         self::assertSame([['filename' => 'notes.txt', 'mime' => 'text/plain', 'content' => $bytes]], $mail->attachments);
     }
 
+    public function test_parallel_keeps_named_inline_text_files_at_the_top_level_and_inside_mixed(): void
+    {
+        $bytes = "Line one\r\nLine two\r\n";
+        $parallel = "Content-Type: multipart/parallel; boundary=parts\r\n\r\n"
+            ."--parts\r\nContent-Type: text/plain\r\n\r\nSee notes.\r\n"
+            ."--parts\r\nContent-Type: text/plain\r\nContent-Disposition: inline; filename=notes.txt\r\n"
+            ."Content-Transfer-Encoding: base64\r\n\r\n".base64_encode($bytes)."\r\n"
+            ."--parts\r\nContent-Type: text/html\r\nContent-Disposition: inline; filename=notes.html\r\n\r\n"
+            ."<p>HTML notes</p>\r\n--parts--\r\n";
+
+        $parser = new MailParserService;
+        foreach ([$parallel, "Content-Type: multipart/mixed; boundary=outer\r\n\r\n--outer\r\n".$parallel."--outer--\r\n"] as $raw) {
+            $mail = $parser->parse($raw);
+            self::assertSame('See notes.', $mail->bodyText);
+            self::assertSame([
+                ['filename' => 'notes.txt', 'mime' => 'text/plain', 'content' => $bytes],
+                ['filename' => 'notes.html', 'mime' => 'text/html', 'content' => '<p>HTML notes</p>'],
+            ], $mail->attachments);
+            self::assertFalse($mail->mayHavePreview);
+            self::assertNull($parser->htmlPreview($raw));
+        }
+    }
+
     public function test_html_layout_preserves_table_cells_block_boundaries_and_image_alt_text(): void
     {
         $html = 'Receipt<div>Order details</div>'

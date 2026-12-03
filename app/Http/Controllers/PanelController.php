@@ -87,16 +87,28 @@ class PanelController extends Controller
     public function temporaryMailboxes(Request $request): View|JsonResponse
     {
         return PanelResponse::screen($request, 'temporary-mailboxes', function () {
-            $query = Email::active()->whereNull('owner_user_id')->whereNotNull('expires_at');
-            $summary = (clone $query)->selectRaw('COUNT(*) AS total, MIN(expires_at) AS expires_at')->first();
-            $mailboxes = $query->select(['id', 'email', 'created_at', 'expires_at'])
+            $page = LengthAwarePaginator::resolveCurrentPage();
+            $perPage = 12;
+            $active = Email::active()->whereNull('owner_user_id')->whereNotNull('expires_at');
+            $summary = (clone $active)->selectRaw('COUNT(*) AS total, MIN(expires_at) AS next_expiry_at');
+            $pageRows = $active->select(['id', 'email', 'created_at', 'expires_at'])
                 ->withCount(['messages' => fn (Builder $query) => $query->retained()])
-                ->latest('id')->paginate(12, total: (int) $summary->total)
-                ->withPath(route('panel.temporary-mailboxes', absolute: false));
+                ->latest('id')->forPage($page, $perPage);
+
+            // Keep the summary even for an empty page, and read both from the same snapshot.
+            $rows = Email::query()->fromSub($summary, 'summary')
+                ->leftJoinSub($pageRows, 'boxes', fn ($join) => $join->whereRaw('true'))
+                ->select('boxes.*', 'summary.total', 'summary.next_expiry_at')
+                ->withCasts(['next_expiry_at' => 'immutable_datetime'])->orderByDesc('boxes.id')->get();
+            $totals = $rows->first();
+            $mailboxes = new LengthAwarePaginator(
+                $rows->whereNotNull('id')->makeHidden(['total', 'next_expiry_at']), (int) $totals->total, $perPage, $page,
+                ['path' => route('panel.temporary-mailboxes', absolute: false)],
+            );
 
             return [
                 'serverTime' => now()->toISOString(),
-                'nextExpiryAt' => $summary->expires_at?->toISOString(),
+                'nextExpiryAt' => $totals->next_expiry_at?->toISOString(),
                 'mailboxes' => $this->page($mailboxes),
             ];
         });

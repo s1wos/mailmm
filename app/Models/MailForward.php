@@ -40,6 +40,8 @@ class MailForward extends Model
         $level = in_array($this->status, ['failed', 'unknown', 'bounced'], true) ? 'warning' : 'info';
         $context = ['id' => $this->id, 'status' => $this->status, 'attempts' => (int) $this->attempts,
             'reason' => $this->error_code, 'age_seconds' => (int) $this->created_at->diffInSeconds(now())];
-        $this->getConnection()->afterCommit(static fn () => Log::log($level, 'Mail forwarding attempt completed', $context));
+        $this->getConnection()->afterCommit(static function () use ($level, $context) {
+            rescue(static fn () => Log::log($level, 'Mail forwarding attempt completed', $context), report: false);
+        });
     }
 }

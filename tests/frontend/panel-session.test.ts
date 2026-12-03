@@ -4,6 +4,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { createPinia } from 'pinia'
 import type { Plugin } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { panelRoutes } from '../../resources/js/panel/routes.ts'
 import type { PanelUser } from '../../resources/js/panel/types.ts'
 import { loadComponent, loadModule, mountSsrComponent } from './vueFixture.ts'
 
@@ -42,7 +43,7 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
     const router = createRouter({
         history: createMemoryHistory(),
         routes: [
-            { path: '/admin/:path(.*)*', component: PanelPage, meta: { panel: true } },
+            ...panelRoutes.map(route => ({ ...route, component: PanelPage })),
             { path: '/:path(.*)*', component: {} },
         ],
     })
@@ -79,6 +80,17 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
     }
     return { router, html, respond, requests, search: state.archiveSearch, dispatch: (event: Event) => events.dispatchEvent(event),
         submitForm: () => state.invalidateOnSubmit({ target: { method: 'post' } } as unknown as SubmitEvent), refreshList: state.refreshList }
+}
+
+for (const path of ['/admin/archive/', '/admin/?recipient=old@example.test']) {
+    test('archive search accepts a trailing slash at ' + path, async t => {
+        const panel = await openPanel(t, path)
+        await panel.respond(path, { ...archive(admin), recipient: panel.router.currentRoute.value.query.recipient ?? '' })
+        panel.search.edit('invoice')
+        panel.search.submit()
+        await flush()
+        assert.deepEqual(panel.requests.map(request => request.path), ['/admin/archive?search=invoice'])
+    })
 }
 
 test('admin archive debounces code points, trims the query, and drops old paging after an exact recipient edit', async t => {

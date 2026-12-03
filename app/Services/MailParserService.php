@@ -25,8 +25,8 @@ class MailParserService
         $attachments = [];
         $files = [
             ...$message->getAllAttachmentParts(),
-            ...$this->namedInlineFiles($message, 'multipart/mixed'),
-            ...$this->namedInlineFiles($message, 'multipart/related'),
+            ...$this->namedInlineFiles($message, ['multipart/mixed', 'multipart/parallel']),
+            ...$this->namedInlineFiles($message, ['multipart/related']),
         ];
         $signature = $message->getSignaturePart();
         if ($signature && $message->getContentDisposition() !== 'attachment' && ! in_array($signature, $files, true)) {
@@ -87,20 +87,21 @@ class MailParserService
         }
     }
 
-    private function namedInlineFiles(IMimePart $container, string $parentType): iterable
+    private function namedInlineFiles(IMimePart $container, array $parentTypes): iterable
     {
         if (! $container->isMultiPart() || $container->getContentDisposition() === 'attachment') {
             return;
         }
-        $matchesParent = $container->getContentType() === $parentType;
-        $root = $matchesParent && $parentType === 'multipart/related' ? $this->relatedRoot($container) : null;
+        $type = $container->getContentType();
+        $matchesParent = in_array($type, $parentTypes, true);
+        $root = $matchesParent && $type === 'multipart/related' ? $this->relatedRoot($container) : null;
         foreach ($container->getChildParts() as $part) {
             if ($matchesParent && $part !== $root && $part->getContentDisposition() === 'inline'
                 && in_array($part->getContentType(), self::TEXT_MIME_TYPES, true)
                 && $part->getFilename() !== null && $part->getFilename() !== '') {
                 yield $part;
             } elseif ($part instanceof IMimePart) {
-                yield from $this->namedInlineFiles($part, $parentType);
+                yield from $this->namedInlineFiles($part, $parentTypes);
             }
         }
     }

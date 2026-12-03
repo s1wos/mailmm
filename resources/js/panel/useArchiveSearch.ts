@@ -15,7 +15,10 @@ export function useArchiveSearch(router: Router, cancelRead: () => void, retryCu
     const edited = ref(false)
     const recipient = computed(() => searchTerm(route.value.query.recipient))
     const appliedSearch = computed(() => searchTerm(route.value.query.search))
-    const onArchiveRoute = computed(() => route.value.path === '/admin/archive' || (route.value.path === '/admin' && 'recipient' in route.value.query))
+    const onArchiveRoute = computed(() => {
+        const path = route.value.matched.at(-1)?.path
+        return path === '/admin/archive' || (path === '/admin' && 'recipient' in route.value.query)
+    })
     const term = computed(() => searchTerm(value.value))
     const short = computed(() => (edited.value || !recipient.value) && !!term.value && [...term.value].length < 2)
     const dirty = computed(() => term.value !== (recipient.value || appliedSearch.value) || (edited.value && !!recipient.value))

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Email;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -85,5 +86,37 @@ class PanelTemporaryMailboxesTest extends TestCase
             $connection->disableQueryLog();
             $connection->flushQueryLog();
         }
+    }
+
+    public function test_closing_a_mailbox_during_a_page_read_keeps_its_summary_and_rows_consistent(): void
+    {
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $mailbox = Email::create(['email' => 'closing@example.test', 'expires_at' => now()->addDay()]);
+        $closed = false;
+        DB::listen(function (QueryExecuted $event) use ($mailbox, &$closed) {
+            if (! $closed && str_starts_with(strtolower($event->sql), 'select') && str_contains($event->sql, '"emails"')) {
+                $closed = true;
+                $mailbox->update(['closed_at' => now()]);
+            }
+        });
+
+        $url = '/admin/temporary-mailboxes';
+        $this->getJson($url)->assertOk()->assertJsonPath('mailboxes.total', 1)
+            ->assertJsonPath('mailboxes.data.0.id', $mailbox->id)
+            ->assertJsonPath('nextExpiryAt', $mailbox->expires_at->toISOString());
+        $this->assertTrue($closed);
+        $this->getJson($url)->assertOk()->assertJsonPath('mailboxes.total', 0)
+            ->assertJsonPath('mailboxes.data', [])->assertJsonPath('nextExpiryAt', null);
+    }
+
+    public function test_a_page_past_the_end_keeps_the_full_list_summary(): void
+    {
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $mailbox = Email::create(['email' => 'guest@example.test', 'expires_at' => now()->addDay()]);
+
+        $this->getJson('/admin/temporary-mailboxes?page=2')->assertOk()
+            ->assertJsonPath('mailboxes.data', [])->assertJsonPath('mailboxes.current_page', 2)
+            ->assertJsonPath('mailboxes.last_page', 1)->assertJsonPath('mailboxes.total', 1)
+            ->assertJsonPath('nextExpiryAt', $mailbox->expires_at->toISOString());
     }
 }
