@@ -17,6 +17,8 @@ class MailParserService
 
     private const BITMAP_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
+    private const MULTIPART_RELATED = 'multipart/related';
+
     public function parse(string $raw): ParsedMail
     {
         $message = $this->parseOriginal($raw);
@@ -26,7 +28,7 @@ class MailParserService
         $files = [
             ...$message->getAllAttachmentParts(),
             ...$this->namedInlineFiles($message, ['multipart/mixed', 'multipart/parallel']),
-            ...$this->namedInlineFiles($message, ['multipart/related']),
+            ...$this->namedInlineFiles($message, [self::MULTIPART_RELATED]),
         ];
         $signature = $message->getSignaturePart();
         if ($signature && $message->getContentDisposition() !== 'attachment' && ! in_array($signature, $files, true)) {
@@ -94,9 +96,13 @@ class MailParserService
         }
         $type = $container->getContentType();
         $matchesParent = in_array($type, $parentTypes, true);
-        $root = $matchesParent && $type === 'multipart/related' ? $this->relatedRoot($container) : null;
+        $rootToExclude = null;
+        if ($matchesParent && $type === self::MULTIPART_RELATED) {
+            $rootToExclude = $this->relatedRoot($container);
+        }
+
         foreach ($container->getChildParts() as $part) {
-            if ($matchesParent && $part !== $root && $part->getContentDisposition() === 'inline'
+            if ($matchesParent && $part !== $rootToExclude && $part->getContentDisposition() === 'inline'
                 && in_array($part->getContentType(), self::TEXT_MIME_TYPES, true)
                 && $part->getFilename() !== null && $part->getFilename() !== '') {
                 yield $part;
@@ -158,7 +164,7 @@ class MailParserService
         if ($type === null || ! str_starts_with($type, 'multipart/')) {
             return false;
         }
-        if ($type === 'multipart/related') {
+        if ($type === self::MULTIPART_RELATED) {
             $root = $this->relatedRoot($part);
 
             return $root !== null && $this->mayHavePreview($root, true);
@@ -223,7 +229,7 @@ class MailParserService
 
             return [false, trim($text) === '' ? '' : '<pre>'.htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</pre>'];
         }
-        if ($type === 'multipart/related') {
+        if ($type === self::MULTIPART_RELATED) {
             $root = $this->relatedRoot($part);
 
             return $root ? $this->previewPart($root, $remainingImageBytes, $proxy, $plainAlternatives,
@@ -333,7 +339,7 @@ class MailParserService
             return null;
         }
 
-        if ($type === 'multipart/related') {
+        if ($type === self::MULTIPART_RELATED) {
             $root = $this->relatedRoot($part);
 
             return $root ? $this->bodyText($root, $plainOnly, relatedRoot: true) : null;
