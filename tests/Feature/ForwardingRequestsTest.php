@@ -97,7 +97,9 @@ class ForwardingRequestsTest extends TestCase
         DB::rollBack();
         $this->assertDatabaseCount('jobs', 0);
         $id = $this->postJson($url.'/forwards', $data)->assertAccepted()->json('forward.id');
-        $this->getJson($url)->assertJsonPath('forwards.0.id', $id)->assertJsonMissingPath('letter.raw_path');
+        $this->getJson($url)->assertJsonPath('forwards.0.id', $id)
+            ->assertJsonPath('forwards.0.updated_at', MailForward::findOrFail($id)->updated_at->toISOString())
+            ->assertJsonMissingPath('letter.raw_path');
         $this->getJson($url.'/forwards/'.$id)->assertJsonPath('forward.destination', $owner->email);
         $this->actingAs(User::factory()->create(['is_admin' => true]))->getJson($url)->assertJsonCount(0, 'forwards');
         $this->getJson($url.'/forwards/'.$id)->assertNotFound();
@@ -172,6 +174,8 @@ class ForwardingRequestsTest extends TestCase
         $this->actingAs($owner);
         MailboxDomain::create(['name' => 'receive.test', 'issuance_enabled' => false]);
         $setup = ['to' => 'reader@example.org', 'current_password' => 'password'];
+        $this->putJson(self::RULE, $setup)->assertJsonValidationErrors('version');
+        $setup['version'] = 0;
         $this->putJson(self::RULE, ['current_password' => 'wrong'] + $setup)->assertUnprocessable()->assertJsonValidationErrors('current_password');
         $this->putJson(self::RULE, ['to' => 'reader@RECEIVE.test'] + $setup)->assertUnprocessable()->assertJsonValidationErrors('to');
         $version = $this->putJson(self::RULE, $setup)->assertOk()->assertJsonPath('forwarding.status', 'pending')->json('forwarding.version');
@@ -181,7 +185,8 @@ class ForwardingRequestsTest extends TestCase
         $before = $this->letter($owner);
         DB::transaction(fn () => ForwardingRequests::automatic($before));
         $this->travel(1)->second();
-        $this->postJson(self::RULE.'/verify', ['version' => $version, 'code' => $job->code])->assertOk()->assertJsonPath('forwarding.status', 'active');
+        $activeVersion = $this->postJson(self::RULE.'/verify', ['version' => $version, 'code' => $job->code])
+            ->assertOk()->assertJsonPath('forwarding.status', 'active')->json('forwarding.version');
         $this->getJson('/admin')->assertJsonPath('forwarding.destination', 'reader@example.org')->assertJsonMissingPath('forwarding.code_hash');
         $after = $this->letter($owner);
         foreach ([$before, $after, $after] as $letter) {
@@ -190,7 +195,13 @@ class ForwardingRequestsTest extends TestCase
         $this->assertSame($after->id, MailForward::sole()->message_id);
         $this->assertSame('queued', MailForward::sole()->status);
         $this->travel(1)->minute();
-        $this->putJson(self::RULE, ['to' => 'another@example.org'] + $setup)->assertOk()->assertJsonPath('forwarding.version', $version + 1);
+        foreach ([0, $version] as $staleVersion) {
+            $this->putJson(self::RULE, ['version' => $staleVersion] + $setup)->assertJsonValidationErrors('version');
+            $this->assertSame('active', MailboxForwardingRule::sole()->status);
+            $this->assertSame('queued', MailForward::sole()->status);
+        }
+        $this->putJson(self::RULE, ['to' => 'another@example.org', 'version' => $activeVersion] + $setup)
+            ->assertOk()->assertJsonPath('forwarding.version', $activeVersion + 1);
         $this->assertSame('cancelled', MailForward::sole()->status);
         $this->postJson(self::RULE.'/verify', ['version' => $version, 'code' => $job->code])->assertUnprocessable();
     }
@@ -199,9 +210,9 @@ class ForwardingRequestsTest extends TestCase
     {
         $this->enableAutomatic();
         $this->actingAs($this->owner());
-        $setup = ['to' => 'reader@example.org', 'current_password' => 'password'];
+        $setup = ['to' => 'reader@example.org', 'current_password' => 'password', 'version' => 0];
         $version = $this->putJson(self::RULE, $setup)->assertOk()->json('forwarding.version');
-        $this->putJson(self::RULE, $setup)->assertTooManyRequests();
+        $this->putJson(self::RULE, ['version' => $version] + $setup)->assertTooManyRequests();
         $code = Queue::pushed(SendForwardingVerification::class)->sole()->code;
         $wrong = $code === '123456' ? '654321' : '123456';
         for ($i = 0; $i < 5; $i++) {
@@ -209,10 +220,12 @@ class ForwardingRequestsTest extends TestCase
         }
         $this->postJson(self::RULE.'/verify', compact('code', 'version'))->assertUnprocessable();
         $this->travel(60)->seconds();
-        $this->postJson(self::RULE.'/resend', compact('version'))->assertOk();
+        $nextVersion = $this->postJson(self::RULE.'/resend', compact('version'))->assertOk()->json('forwarding.version');
+        $this->postJson(self::RULE.'/verify', compact('version', 'code'))->assertJsonValidationErrors('version');
+        $this->assertSame(0, MailboxForwardingRule::sole()->code_attempts);
         $this->travel(10)->minutes();
         $code = Queue::pushed(SendForwardingVerification::class)->last()->code;
-        $this->postJson(self::RULE.'/verify', compact('version', 'code'))->assertUnprocessable();
+        $this->postJson(self::RULE.'/verify', ['version' => $nextVersion, 'code' => $code])->assertJsonValidationErrors('code');
     }
 
     public function test_closure_and_admin_password_reset_cancel_waiting_work_but_leave_a_submission_alone(): void
@@ -304,7 +317,7 @@ class ForwardingRequestsTest extends TestCase
     public function test_codes_are_queued_encrypted_and_request_limits_apply_across_mailboxes(): void
     {
         config(['forwarding.auto_enabled' => true, 'forwarding.auto_enabled_at' => now()->toISOString(), 'forwarding.limits.codes_per_destination' => 1]);
-        $setup = ['to' => 'reader@example.org', 'current_password' => 'password'];
+        $setup = ['to' => 'reader@example.org', 'current_password' => 'password', 'version' => 0];
         $this->actingAs($this->owner())->putJson(self::RULE, $setup)->assertOk();
         $stored = DB::table('jobs')->where('queue', 'forwarding')->sole();
         $command = json_decode($stored->payload, true, flags: JSON_THROW_ON_ERROR)['data']['command'];
@@ -318,7 +331,7 @@ class ForwardingRequestsTest extends TestCase
     public function test_feature_switches_and_rule_removal_prevent_new_operations(): void
     {
         $owner = $this->owner();
-        $setup = ['to' => 'reader@example.org', 'current_password' => 'password'];
+        $setup = ['to' => 'reader@example.org', 'current_password' => 'password', 'version' => 0];
         $mine = $this->letter($owner);
         $url = "/admin/messages/{$mine->id}/forwards";
         $this->actingAs($owner)->getJson('/admin')->assertJsonPath('forwarding.sending_enabled', false);
@@ -328,7 +341,7 @@ class ForwardingRequestsTest extends TestCase
         $this->actingAs($owner);
         $version = $this->putJson(self::RULE, $setup)->assertOk()->json('forwarding.version');
         $code = Queue::pushed(SendForwardingVerification::class)->sole()->code;
-        $this->postJson(self::RULE.'/verify', compact('version', 'code'))->assertOk();
+        $version = $this->postJson(self::RULE.'/verify', compact('version', 'code'))->assertOk()->json('forwarding.version');
         $fresh = $this->letter($owner);
         DB::transaction(fn () => ForwardingRequests::automatic($fresh, 'blocked_by_filter'));
         $this->getJson('/admin')->assertJsonPath('forwarding.last_error_code', 'blocked_by_filter');
@@ -344,7 +357,7 @@ class ForwardingRequestsTest extends TestCase
     public function test_a_permanent_owner_can_prepare_and_cancel_an_address_while_automatic_delivery_is_paused(): void
     {
         $owner = $this->owner();
-        $setup = ['to' => 'reader@example.org', 'current_password' => 'password'];
+        $setup = ['to' => 'reader@example.org', 'current_password' => 'password', 'version' => 0];
         $this->actingAs(User::factory()->create(['is_admin' => true]))->putJson(self::RULE, $setup)->assertForbidden();
         $this->actingAs($owner)->getJson('/admin')->assertJsonPath('forwarding.status', 'disabled');
         $this->putJson(self::RULE, ['current_password' => 'wrong'] + $setup)->assertJsonValidationErrors('current_password');
@@ -366,16 +379,17 @@ class ForwardingRequestsTest extends TestCase
     {
         $owner = $this->owner();
         $this->actingAs($owner);
-        $setup = ['to' => 'reader@example.org', 'current_password' => 'password'];
+        $setup = ['to' => 'reader@example.org', 'current_password' => 'password', 'version' => 0];
         $version = $this->putJson(self::RULE, $setup)->assertOk()->json('forwarding.version');
         $oldLetter = $this->letter($owner);
         $this->travel(1)->second();
         $this->enableAutomatic();
         $this->getJson('/admin')->assertJsonPath('forwarding.sending_enabled', true)->assertJsonPath('forwarding.code_expires_at', null);
         $this->postJson(self::RULE.'/verify', ['version' => $version, 'code' => '123456'])->assertJsonValidationErrors('code');
-        $this->postJson(self::RULE.'/resend', compact('version'))->assertOk();
+        $version = $this->postJson(self::RULE.'/resend', compact('version'))->assertOk()->json('forwarding.version');
         $code = Queue::pushed(SendForwardingVerification::class)->sole()->code;
-        $this->postJson(self::RULE.'/verify', compact('version', 'code'))->assertOk()->assertJsonPath('forwarding.status', 'active');
+        $version = $this->postJson(self::RULE.'/verify', compact('version', 'code'))
+            ->assertOk()->assertJsonPath('forwarding.status', 'active')->json('forwarding.version');
         DB::transaction(fn () => ForwardingRequests::automatic($oldLetter));
         $this->assertDatabaseEmpty('mail_forwards');
         DB::transaction(fn () => ForwardingRequests::automatic($this->letter($owner)));
@@ -392,7 +406,7 @@ class ForwardingRequestsTest extends TestCase
         $owner = $this->owner();
         $this->actingAs($owner);
         MailboxDomain::create(['name' => 'xn--e1afmkfd.xn--p1ai', 'issuance_enabled' => false]);
-        $this->putJson(self::RULE, ['current_password' => 'password', 'to' => 'имя@пример.рф'])
+        $this->putJson(self::RULE, ['current_password' => 'password', 'to' => 'имя@пример.рф', 'version' => 0])
             ->assertUnprocessable()->assertJsonValidationErrors('to');
         $letter = $this->letter($owner);
         $url = "/admin/messages/{$letter->id}/forwards";

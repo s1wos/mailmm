@@ -206,6 +206,9 @@ class MailboxSocketTest extends TestCase
         $subscription = json_encode(['event' => 'pusher:subscribe', 'data' => ['channel' => $channel, ...$auth]]);
         $server->message($connection, $subscription);
         $this->assertSame('pusher_internal:subscription_succeeded', end($wire->frames)['event']);
+        $confirmed = json_decode(end($wire->frames)['data'], true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame($auth['grantExpiresAt'], $confirmed['grantExpiresAt'] ?? null);
+        $this->assertArrayHasKey('serverTime', $confirmed);
         $wire->frames = [];
 
         return [$wire, $connection, $subscription];

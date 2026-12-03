@@ -35,11 +35,12 @@ export function connectRealtime(configurationError?: () => void) {
 }
 
 type EchoConnection = NonNullable<ReturnType<typeof connectRealtime>>
+type MailboxGrantTiming = { grantExpiresAt: string, serverTime: string }
 
 export const realtimeKey: InjectionKey<{ echo: EchoConnection | null, configurationFailed: Ref<boolean> }> = Symbol('realtime')
 
 export function subscribeMailbox(echo: EchoConnection, id: number, handlers: {
-    ready(socket: MailboxSocket): void
+    ready(socket: MailboxSocket, grant?: MailboxGrantTiming): void
     disconnected(): void
     denied(status: number): void
     delivery(id: number): void
@@ -58,11 +59,12 @@ export function subscribeMailbox(echo: EchoConnection, id: number, handlers: {
     const stop = echo.connector.onConnectionChange(status => {
         if (status !== 'connected') disconnect()
     })
-    channel.subscribed(() => {
+    // Echo's subscribed() discards the acknowledgement payload.
+    channel.on('pusher:subscription_succeeded', (grant?: MailboxGrantTiming) => {
         if (closed) return
         socket?.close()
         socket = new MailboxSocket(id, (event, data) => echo.connector.pusher.send_event(event, data, channel.name))
-        handlers.ready(socket)
+        handlers.ready(socket, grant)
     }).error((error: { status?: number }) => {
         if (closed) return
         disconnect()

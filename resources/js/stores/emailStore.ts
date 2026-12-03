@@ -58,31 +58,33 @@ class CandidatesExhausted extends Error {
 }
 
 async function checkResponse(response: Response) {
-    if (!response.ok) {
-        const body = await response.json().catch(() => null)
-        if (response.status === 503) {
-            if (body?.code === 'guest_issuance_paused') throw new IssuancePaused()
-            if (body?.code === 'no_issuable_domains') throw new NoIssuableDomains(body.options)
-            if (body?.code === 'mailbox_candidates_exhausted') throw new CandidatesExhausted()
-        }
-        if (response.status === 422) {
+    if (response.ok) return response
+
+    const body = await response.json().catch(() => null)
+    switch (response.status) {
+        case 404:
+            throw new MessageMissing()
+        case 409:
+            throw body?.code === 'inbox_reset_required' ? new InboxReset() : new MailboxChanged()
+        case 419:
+            throw new Error('Сессия изменилась. Перезагрузите страницу.')
+        case 422:
             throw new InvalidAddressChoice(body?.errors?.domain?.[0] ?? body?.errors?.format?.[0]
                 ?? 'Проверьте доступные домены и форматы.', body?.options)
-        }
-        if (response.status === 404) throw new MessageMissing()
-        if (response.status === 409 && body?.code === 'inbox_reset_required') throw new InboxReset()
-        if (response.status === 409) throw new MailboxChanged()
-        if (response.status === 429) {
-            if (body?.code === 'guest_issuance_quota_exceeded') {
-                throw new IssuanceQuotaExceeded()
-            }
+        case 429:
+            if (body?.code === 'guest_issuance_quota_exceeded') throw new IssuanceQuotaExceeded()
             throw new RateLimited(response.headers.get('Retry-After'))
-        }
-        if (response.status === 419) throw new Error('Сессия изменилась. Перезагрузите страницу.')
-        if (response.status >= 500) throw new ServiceUnavailable('Сервис временно недоступен. Попробуйте ещё раз.')
-        throw new Error('Сервис временно недоступен. Попробуйте ещё раз.')
+        case 503:
+            switch (body?.code) {
+                case 'guest_issuance_paused': throw new IssuancePaused()
+                case 'no_issuable_domains': throw new NoIssuableDomains(body.options)
+                case 'mailbox_candidates_exhausted': throw new CandidatesExhausted()
+            }
+            break
     }
-    return response
+
+    const message = 'Сервис временно недоступен. Попробуйте ещё раз.'
+    throw response.status >= 500 ? new ServiceUnavailable(message) : new Error(message)
 }
 
 function describe(cause: unknown) {

@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class MailboxForwardingRule extends Model
 {
+    public const CODE_LIFETIME_MINUTES = 10;
+
     protected $guarded = ['id'];
 
     protected $hidden = ['code_hash'];
@@ -22,6 +24,11 @@ class MailboxForwardingRule extends Model
             'code_expires_at' => 'immutable_datetime',
             'resend_at' => 'immutable_datetime',
         ];
+    }
+
+    public function canAttemptCode(): bool
+    {
+        return $this->code_expires_at?->isFuture() && $this->code_attempts < 5;
     }
 
     public function panelData(): array

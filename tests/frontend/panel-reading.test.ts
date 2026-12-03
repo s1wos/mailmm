@@ -19,7 +19,8 @@ async function render(screen: string, page: object, url: string) {
         routes: [{ path: '/:pathMatch(.*)*', component }],
     })
     await router.push(url)
-    return renderToString(createSSRApp(component, { page }).use(router))
+    const props = screen === 'Message' ? { page, readStartedAt: 0 } : { page }
+    return renderToString(createSSRApp(component, props).use(router))
 }
 
 test('a filtered archive keeps the recipient and cursor when opening a letter and paging', async () => {

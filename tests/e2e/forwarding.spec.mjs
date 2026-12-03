@@ -62,6 +62,12 @@ test('a verified rule and a manual share deliver the original HTML and files to 
         await expect.poll(() => rule.evaluate(section => section.contains(document.activeElement))).toBe(true)
         const automatic = 'a'.repeat(64) + '@reader.test'
         const manual = 'm'.repeat(64) + '@reader.test'
+        const otherTab = await context.newPage()
+        await otherTab.goto(stack.url + '/admin#auto-forwarding')
+        const oldRule = otherTab.getByRole('region', { name: 'Автопересылка' })
+        await oldRule.getByRole('button', { name: 'Настроить' }).click()
+        await oldRule.getByLabel('Адрес назначения').fill(automatic)
+        await oldRule.getByLabel('Текущий пароль').fill(password)
         await owner.locator('.owner-password summary').click()
         await rule.getByRole('button', { name: 'Настроить' }).click()
         const destination = rule.getByLabel('Адрес назначения')
@@ -84,6 +90,11 @@ test('a verified rule and a manual share deliver the original HTML and files to 
         await rule.getByLabel('Код из письма').fill(code)
         await rule.getByRole('button', { name: 'Подтвердить' }).click()
         await expect(rule.getByText('Включена', { exact: true })).toBeVisible()
+        await oldRule.getByRole('button', { name: 'Получить код' }).click()
+        await expect(oldRule.getByRole('alert')).toContainText('Настройка пересылки изменилась')
+        await oldRule.getByRole('button', { name: 'Обновить правило' }).click()
+        await expect(oldRule.getByText('Включена', { exact: true })).toBeVisible()
+        await otherTab.close()
         // The Postfix receipt time has one-second precision. Enter the first full second after activation.
         await expect.poll(() => stack.sql("SELECT date_trunc('second', clock_timestamp()) > activated_at FROM mailbox_forwarding_rules WHERE destination = :'destination'",
             ['-At', '-v', 'destination=' + automatic]).trim()).toBe('t')

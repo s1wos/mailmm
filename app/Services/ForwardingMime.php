@@ -35,15 +35,17 @@ final class ForwardingMime
         return self::redirect($raw, $id, $authentication, 'auto');
     }
 
-    public static function manual(string $raw, string $id, string $authentication): RawMessage
+    public static function manual(string $raw, string $id, string $authentication, bool &$authorReplaced = false): RawMessage
     {
-        return self::redirect($raw, $id, $authentication, 'manual');
+        return self::redirect($raw, $id, $authentication, 'manual', $authorReplaced);
     }
 
-    private static function redirect(string $raw, string $id, string $authentication, string $mode): RawMessage
+    private static function redirect(string $raw, string $id, string $authentication, string $mode, bool &$authorReplaced = false): RawMessage
     {
         [$fields, $body] = self::split($raw);
-        if ($mode === 'manual' && ! self::hasAuthor($fields)) {
+        $authorDomains = $mode === 'manual' ? self::authorDomains($fields) : [];
+        $authorReplaced = $mode === 'manual' && $authorDomains === [];
+        if ($authorReplaced) {
             $service = config('forwarding.service_address');
             if (! ForwardingAddress::valid($service)) {
                 throw new ForwardingFailure('transport_unconfigured');
@@ -68,6 +70,11 @@ final class ForwardingMime
             // A manually selected recipient may read the public letter, never the delivery trace or blind copies.
             if ($mode === 'manual' && ! self::publicMessageField($name)) {
                 if (! in_array($name, ['dkim-signature', 'arc-seal', 'arc-message-signature', 'arc-authentication-results'], true)) {
+                    continue;
+                }
+                if ($name === 'arc-authentication-results' && ! self::publicArcResults($value, $authorDomains)) {
+                    $discardArc = true;
+
                     continue;
                 }
                 if (in_array($name, ['dkim-signature', 'arc-message-signature'], true) && preg_match_all('/(?:^|;)\s*z\s*=([^;]*)/i', $value, $tags)) {
@@ -116,6 +123,33 @@ final class ForwardingMime
         ], true);
     }
 
+    /** Upstream comments and result properties can contain envelope recipients or private delivery notes. */
+    private static function publicArcResults(string $value, array $authorDomains): bool
+    {
+        if (! preg_match('/\Ai\s*=\s*[1-9][0-9]?\s*;\s*([a-z0-9.-]{1,253})\s*;\s*/i', $value, $prefix)
+            || ! filter_var($prefix[1], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+            return false;
+        }
+
+        $outcome = '(?:none|pass|fail|softfail|neutral|policy|temperror|permerror)';
+        $result = '/\G\s*(?:none|(arc|dkim|dmarc|spf)\s*=\s*'.$outcome
+            .'(?:\s+header\.(d|from)\s*=\s*([a-z0-9.-]{1,253}))?)\s*(?:;|\z)/i';
+        $properties = ['dkim' => 'd', 'dmarc' => 'from'];
+        $offset = strlen($prefix[0]);
+        do {
+            if (! preg_match($result, $value, $match, 0, $offset)) {
+                return false;
+            }
+            if (isset($match[3]) && (($properties[strtolower($match[1])] ?? null) !== strtolower($match[2])
+                    || ! isset($authorDomains[strtolower($match[3])]))) {
+                return false;
+            }
+            $offset += strlen($match[0]);
+        } while ($offset < strlen($value));
+
+        return true;
+    }
+
     private static function publicHeaderCopies(array $fields): array
     {
         $public = [];
@@ -151,21 +185,24 @@ final class ForwardingMime
         return true;
     }
 
-    private static function hasAuthor(array $fields): bool
+    private static function authorDomains(array $fields): array
     {
         $authors = array_values(array_filter($fields, static fn ($field) => $field[0] === 'from'));
         if (count($authors) !== 1) {
-            return false;
+            return [];
         }
         $value = preg_replace('/\r\n[ \t]+/', ' ', substr($authors[0][1], strlen('From:')));
         $addresses = (new AddressHeader('From', $value))->getAddresses();
+        $domains = [];
         foreach ($addresses as $address) {
-            if (! ForwardingAddress::valid($address->getEmail())) {
-                return false;
+            $mailbox = ForwardingAddress::normalize($address->getEmail());
+            if ($mailbox === null) {
+                return [];
             }
+            $domains[Str::afterLast($mailbox, '@')] = true;
         }
 
-        return $addresses !== [];
+        return $domains;
     }
 
     public static function verification(string $to, string $code): RawMessage

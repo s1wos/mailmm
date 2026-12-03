@@ -15,6 +15,8 @@ class MailParserService
 {
     public const TEXT_MIME_TYPES = ['text/plain', 'text/html'];
 
+    private const BITMAP_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+
     public function parse(string $raw): ParsedMail
     {
         $message = $this->parseOriginal($raw);
@@ -45,6 +47,7 @@ class MailParserService
             bodyText: $this->bodyText($message),
             attachments: $attachments,
             fromName: $name,
+            mayHavePreview: $this->mayHavePreview($message),
         );
     }
 
@@ -129,40 +132,81 @@ class MailParserService
     }
 
     /**
-     * @param resource|string $original
-     * @param list<string>|null $plainAlternatives Collect original text/plain alternatives when supplied.
+     * @param  resource|string  $original
+     * @param  list<string>|null  $plainAlternatives  Collect original text/plain alternatives when supplied.
      */
-    public function htmlPreview(mixed $original, ?callable $proxy = null, ?array &$plainAlternatives = null): ?string
+    public function htmlPreview(mixed $original, ?callable $proxy = null, ?array &$plainAlternatives = null, ?bool &$mayHavePreview = null): ?string
     {
         $message = (new MailMimeParser)->parse($original, false);
+        if ($mayHavePreview !== null && ! ($mayHavePreview = $this->mayHavePreview($message))) {
+            return null;
+        }
         $remainingImageBytes = null;
         [$hasHtml, $markup] = $this->previewPart($message, $remainingImageBytes, $proxy, $plainAlternatives);
 
         return $hasHtml ? $markup : null;
     }
 
+    // Check only MIME headers so text and attachments do not need rendering at intake.
+    private function mayHavePreview(IMessagePart $part, bool $relatedRoot = false): bool
+    {
+        $type = $this->previewType($part, $relatedRoot);
+        if ($type === 'text/html' || in_array($type, self::BITMAP_TYPES, true)) {
+            return true;
+        }
+        if ($type === null || ! str_starts_with($type, 'multipart/')) {
+            return false;
+        }
+        if ($type === 'multipart/related') {
+            $root = $this->relatedRoot($part);
+
+            return $root !== null && $this->mayHavePreview($root, true);
+        }
+
+        return array_any($part->getChildParts(), fn ($child) => $this->mayHavePreview($child));
+    }
+
+    private function previewType(IMessagePart $part, bool $relatedRoot): ?string
+    {
+        $disposition = $part->getContentDisposition(null);
+        $type = $part->getContentType();
+        if ($disposition === 'attachment') {
+            return null;
+        }
+        if (in_array($type, self::BITMAP_TYPES, true)) {
+            $parent = $part->getParent();
+
+            return $parent === null || $relatedRoot || ($disposition === 'inline' && $parent->getContentType() === 'multipart/mixed')
+                ? $type : null;
+        }
+        if (! $relatedRoot && ($part->getFilename() ?? '') !== '') {
+            return null;
+        }
+        if ($type === 'text/html' || $type === 'text/plain') {
+            return $type;
+        }
+
+        return $part instanceof IMimePart && $part->isMultiPart() && str_starts_with($type, 'multipart/') && $type !== 'multipart/digest'
+            ? $type : null;
+    }
+
     /**
-     * @param array{ids: array<string,string>, locations: array<string,string>} $images
+     * @param  array{ids: array<string,string>, locations: array<string,string>}  $images
      * @return array{bool, string} Whether the section includes HTML, and its safe markup.
      */
     private function previewPart(IMessagePart $part, ?int &$remainingImageBytes, ?callable $proxy, ?array &$plainAlternatives,
         array $images = ['ids' => [], 'locations' => []], string $base = MailHtmlPreview::MIME_BASE, bool $relatedRoot = false): array
     {
-        $disposition = $part->getContentDisposition(null);
-        if ($disposition === 'attachment') {
+        $type = $this->previewType($part, $relatedRoot);
+        if ($type === null) {
             return [false, ''];
         }
-        $parent = $part->getParent();
-        if (($parent === null || $relatedRoot || ($disposition === 'inline' && $parent->getContentType() === 'multipart/mixed'))
-            && ($image = $this->bitmapDataUrl($part)) !== null) {
+        if (in_array($type, self::BITMAP_TYPES, true)) {
+            $image = $this->bitmapDataUrl($part);
             $markup = MailHtmlPreview::render('<img src="cid:picture" alt="">', ['picture' => $image], $remainingImageBytes, $proxy);
 
             return [$markup !== null, $markup ?? ''];
         }
-        if (! $relatedRoot && ($part->getFilename() ?? '') !== '') {
-            return [false, ''];
-        }
-        $type = $part->getContentType();
         $location = $part instanceof IMimePart ? $part->getHeaderValue('Content-Location') : null;
         if ($location !== null && ($resolved = Uri::parse($location, $base)) !== null) {
             $base = (string) $resolved;
@@ -177,9 +221,6 @@ class MailParserService
             $text = $this->text($part->getContent()) ?? '';
 
             return [false, trim($text) === '' ? '' : '<pre>'.htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</pre>'];
-        }
-        if (! $part instanceof IMimePart || ! $part->isMultiPart() || ! str_starts_with($type, 'multipart/') || $type === 'multipart/digest') {
-            return [false, ''];
         }
         if ($type === 'multipart/related') {
             $root = $this->relatedRoot($part);
@@ -259,7 +300,7 @@ class MailParserService
     private function bitmapDataUrl(IMessagePart $part): ?string
     {
         $type = $part->getContentType();
-        if (! in_array($type, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], true)) {
+        if (! in_array($type, self::BITMAP_TYPES, true)) {
             return null;
         }
 

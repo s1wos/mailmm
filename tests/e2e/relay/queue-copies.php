@@ -78,6 +78,22 @@ if ($scenario === 'deadline-indexes') {
     exit($status);
 }
 
+if ($scenario === 'missing-author') {
+    $admin = User::where('email', 'admin@relay.test')->firstOrFail();
+    $raw = "To: owner@relay.test\r\nSubject: Missing author\r\nDate: Wed, 25 Nov 2026 10:00:00 +0000\r\n"
+        ."Message-ID: <missing-author@sender.test>\r\n\r\nOriginal body without an author.\r\n";
+    $path = 'relay-missing-author.eml';
+    Storage::disk('local')->put($path, $raw);
+    $message = Message::create([
+        'recipient' => 'owner@relay.test', 'from' => '', 'subject' => 'Missing author', 'received_at' => now(),
+        'raw_path' => $path, 'raw_size' => strlen($raw), 'raw_sha256' => hash('sha256', $raw),
+    ]);
+    $operation = ForwardingRequests::manual($admin, $message->id, 'original@reader.test', (string) Str::uuid());
+    echo $operation->id."\n";
+
+    exit;
+}
+
 if ($scenario === 'transaction') {
     $admin = User::where('email', 'admin@relay.test')->firstOrFail();
     $archive = Message::where('subject', 'Archived relay test')->firstOrFail();
@@ -144,8 +160,7 @@ $archive = Message::create([
     'body_html' => '<p>HTML archive copy</p>',
     'received_at' => now(),
 ]);
-$raw = "From: Author <author@sender.test>\r\nTo: owner@relay.test\r\nSubject: Original relay test\r\n"
-    ."Date: Wed, 25 Nov 2026 10:00:00 +0000\r\nMessage-ID: <original@sender.test>\r\n\r\nOriginal body.\r\n";
+$raw = stream_get_contents(STDIN);
 Storage::disk('local')->put('relay-original.eml', $raw);
 $original = Message::create([
     'recipient' => 'owner@relay.test',
@@ -155,7 +170,7 @@ $original = Message::create([
     'raw_path' => 'relay-original.eml',
     'raw_size' => strlen($raw),
     'raw_sha256' => hash('sha256', $raw),
-    'forwarding_context' => ['authentication_results' => 'mx.relay.test; dkim=none'],
+    'forwarding_context' => ['authentication_results' => 'mx.relay.test; dkim=pass header.d=sender.test'],
 ]);
 
 ForwardingRequests::manual($admin, $archive->id, 'archive@reader.test', (string) Str::uuid());

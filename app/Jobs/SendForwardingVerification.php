@@ -29,8 +29,8 @@ class SendForwardingVerification implements ShouldBeEncrypted, ShouldQueue
     {
         $rule = MailboxForwardingRule::where('version', $this->version)->where('status', 'pending')->find($this->ruleId);
         $since = ForwardingRequests::automaticSince();
-        if (! $since || ! $rule || ! $rule->code_expires_at?->isFuture() || ! $rule->code_hash || $rule->code_attempts >= 5
-            || $rule->code_expires_at->subMinutes(10)->lt($since)
+        if (! $since || ! $rule || ! $rule->canAttemptCode() || ! $rule->code_hash
+            || $rule->code_expires_at->subMinutes(MailboxForwardingRule::CODE_LIFETIME_MINUTES)->lt($since)
             || ! hash_equals($rule->code_hash, ForwardingRequests::codeHash($rule, $this->code))
             || ! Email::activePermanent()->whereKey($rule->email_id)->exists() || ! ForwardingRequests::isExternal($rule->destination)) {
             return;

@@ -45,12 +45,18 @@ class MailDeliveryService
             $files[] = $file;
         }
 
-        $original = [
+        $content = [
             'raw_path' => Message::originalPath($key),
             'raw_size' => strlen($raw),
             'raw_sha256' => hash('sha256', $raw),
+            'from' => $parsed->from,
+            'from_name' => $parsed->fromName,
+            'subject' => $parsed->subject,
+            'body_text' => $parsed->bodyText,
+            'mime_may_have_preview' => $parsed->mayHavePreview,
+            'attachments' => $files,
         ];
-        $message = DB::transaction(function () use ($recipient, $key, $receivedAt, $receipt, $parsed, $files, $original, $smtpContext) {
+        [$message, $mayAutoForward] = DB::transaction(function () use ($recipient, $key, $receivedAt, $receipt, $content, $smtpContext) {
             $latest = ($receipt?->latestPossible ?? $receivedAt)->format('Y-m-d H:i:s.u');
             $email = Email::query()->where('email', $recipient)
                 ->where('created_at', $receipt ? '<' : '<=', $receivedAt->format('Y-m-d H:i:s.u'))
@@ -58,14 +64,6 @@ class MailDeliveryService
                 ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', $latest))
                 ->lockForUpdate()->first();
 
-            $content = [
-                ...$original,
-                'from' => $parsed->from,
-                'from_name' => $parsed->fromName,
-                'subject' => $parsed->subject,
-                'body_text' => $parsed->bodyText,
-                'attachments' => $files,
-            ];
             $message = Message::query()->firstOrCreate(['delivery_key' => $key], [
                 ...$content,
                 'email_id' => $email?->id,
@@ -75,24 +73,39 @@ class MailDeliveryService
                 'forwarding_context' => $receipt && (config('forwarding.manual_enabled') || ($email?->owner_user_id && config('forwarding.auto_enabled')))
                     ? $smtpContext : null,
             ]);
-            if (! $message->wasRecentlyCreated && $message->is_pending) {
-                $pending = Message::whereKey($message->id)->where('is_pending', true)->lockForUpdate()->first();
+            // A pending retry retains its original mailbox even if today's receipt lookup differs.
+            $mayAutoForward = $message->email_id !== null && ($message->email_id !== $email?->id
+                || ($email->owner_user_id !== null && $email->expires_at === null));
+
+            return [$message, $mayAutoForward];
+        }, attempts: 3);
+
+        if (! $message->is_pending) {
+            return;
+        }
+        if (! $message->wasRecentlyCreated) {
+            // Commit the current manifest before any write so a crash leaves every path owned by the pending row.
+            // The recipient lookup has already released its mailbox lock before we wait for another writer.
+            $message = DB::transaction(function () use ($message, $content) {
+                $pending = Message::where('is_pending', true)->lockForUpdate()->find($message->id);
                 if ($pending) {
-                    $obsolete = array_diff(array_column($pending->attachments ?? [], 'path'), array_column($files, 'path'));
+                    $obsolete = array_diff(array_column($pending->attachments ?? [], 'path'), array_column($content['attachments'], 'path'));
                     if ($obsolete && ! Storage::disk('local')->delete($obsolete)) {
                         throw new RuntimeException('Could not remove an obsolete pending attachment.');
                     }
                     $pending->update($content);
                 }
+
+                return $pending;
+            }, attempts: 3);
+            if ($message === null) {
+                return;
             }
-
-            return $message;
-        });
-
+        }
         $context = $message->forwarding_context;
         $manualCandidate = config('forwarding.manual_enabled') && isset($context['sender']) && $context['sender'] !== '';
-        $automaticSince = ForwardingRequests::automaticSince();
-        $autoCandidate = $automaticSince !== null && $message->received_at->gte($automaticSince) && $message->email_id !== null
+        $automaticSince = $mayAutoForward ? ForwardingRequests::automaticSince() : null;
+        $autoCandidate = $automaticSince !== null && $message->received_at->gte($automaticSince)
             && ($context['sender'] ?? null) !== '' && ! ForwardingIngress::suppressAutomatic($raw);
         $skipReason = null;
         // Capture authentication while the sender's DNS and the actual SMTP session are still current.
@@ -111,10 +124,13 @@ class MailDeliveryService
                 }
             }
         }
-        DB::transaction(function () use ($message, $parsed, $raw, $context, $manualCandidate, $autoCandidate, $skipReason) {
-            $message = Message::query()->lockForUpdate()->findOrFail($message->id);
-            if (! $message->is_pending) {
+        DB::transaction(function () use ($message, $parsed, $raw, $content, $context, $manualCandidate, $autoCandidate, $skipReason) {
+            $message = Message::where('is_pending', true)->lockForUpdate()->find($message->id);
+            if ($message === null) {
                 return;
+            }
+            if ($message->fill($content)->isDirty()) {
+                throw new RuntimeException('Another delivery changed the pending message manifest.');
             }
             $disk = Storage::disk('local');
             // The pending row owns both names, including after a crash before rename.
@@ -131,15 +147,17 @@ class MailDeliveryService
                     throw new RuntimeException('Could not persist an inbound attachment.');
                 }
             }
-            $message->update(['is_pending' => false, 'forwarding_context' => $manualCandidate || $autoCandidate ? $context : null]);
+            // Publishing takes the inbox-state lock via a trigger. Match the trash transaction's mailbox → state order.
+            $forwardingMailbox = $autoCandidate ? Email::activePermanent()->lockForUpdate()->find($message->email_id) : null;
+            $message->update(['is_pending' => false, 'forwarding_context' => $manualCandidate || $forwardingMailbox ? $context : null]);
 
-            if ($autoCandidate && ! ForwardingRequests::automatic($message, $skipReason) && ! $manualCandidate && $context !== null) {
+            if ($forwardingMailbox && ! ForwardingRequests::automatic($message, $skipReason, $forwardingMailbox) && ! $manualCandidate && $context !== null) {
                 $message->update(['forwarding_context' => null]);
             }
 
             if ($message->email_id !== null && Email::query()->active()->whereKey($message->email_id)->exists()) {
                 MailboxNotifications::publish(new NewMessageReceived($message->email_id, $message->id));
             }
-        });
+        }, attempts: 3);
     }
 }

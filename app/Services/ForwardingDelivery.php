@@ -28,19 +28,19 @@ class ForwardingDelivery
         $claim = $this->withEligible($id, 'queued', null, function ($op, $message) use ($attempt) {
             $op->update(['status' => 'preparing', 'attempt_id' => $attempt, 'attempts' => $op->attempts + 1, 'next_attempt_at' => null]);
 
-            $raw = $this->readOriginal($message);
-            if ($raw === null && $op->mode !== 'manual') {
-                throw new ForwardingFailure('original_unavailable');
-            }
-
-            return [$op, $message, $raw];
+            return [$op, $message];
         });
         if (! $claim) {
             return;
         }
-        [$op, $message, $raw] = $claim;
+        [$op, $message] = $claim;
         try {
+            $raw = $this->readOriginal($message);
+            $authorReplaced = false;
             if ($op->mode === 'auto') {
+                if ($raw === null) {
+                    throw new ForwardingFailure('original_unavailable');
+                }
                 $authentication = $this->ingress->authenticationResults($message, $raw);
                 $mail = ForwardingMime::automatic($raw, $id, ForwardingIngress::authenticationForRelay($authentication));
             } else {
@@ -58,7 +58,7 @@ class ForwardingDelivery
                 // Reconstructed bodies and historical SMTP sessions cannot attest to the original author's authentication.
                 $authentication = $raw !== null ? ($context['authentication_results'] ?? null) : null;
                 $mail = ForwardingMime::manual($raw ?? ForwardingArchive::mime($message, $id, $op->destination),
-                    $id, ForwardingIngress::authenticationForRelay($authentication));
+                    $id, ForwardingIngress::authenticationForRelay($authentication), $authorReplaced);
             }
             $sender = ForwardingFeedback::address($id);
         } catch (ForwardingCheckFailed $failure) {
@@ -77,8 +77,8 @@ class ForwardingDelivery
             return;
         }
         try {
-            // The manual relay DKIM-signs MailMM's own messages. The auto relay ARC-seals forwarded originals.
-            $profile = $raw === null ? 'manual' : 'auto';
+            // Authorize service DKIM only when MailMM supplied the From, even if an original claims the same address.
+            $profile = $raw === null || $authorReplaced ? 'manual' : 'auto';
             $this->transport->send($profile, $mail, $op->destination, $sender);
             $result = null;
         } catch (ForwardingFailure $failure) {

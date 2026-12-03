@@ -9,6 +9,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 class SitePresenceTest extends TestCase
@@ -53,6 +54,7 @@ class SitePresenceTest extends TestCase
 
     public function test_only_admin_sees_occupied_visitor_channel_counts_and_outages_remain_distinguishable_from_zero(): void
     {
+        $this->freezeTime();
         $requests = [];
         $handler = HandlerStack::create(new MockHandler([
             new Response(200, [], '{"channels":{"private-site-visitor.a":{},"private-site-visitor.b":{}}}'),
@@ -60,6 +62,11 @@ class SitePresenceTest extends TestCase
             new Response(503),
         ]));
         $handler->push(Middleware::history($requests));
+        $handler->push(Middleware::tap(function () {
+            $lock = Cache::lock('session:'.request()->session()->getId(), 1);
+            self::assertTrue($lock->get(), 'Reverb must be queried after the browsing session has been released.');
+            $lock->release();
+        }));
         config(['broadcasting.connections.reverb.client_options.handler' => $handler]);
 
         $this->getJson('/admin/active-users')->assertUnauthorized();
@@ -67,9 +74,16 @@ class SitePresenceTest extends TestCase
         Email::create(['email' => 'owner@example.test', 'owner_user_id' => $owner->id]);
         $this->actingAs($owner)->getJson('/admin/active-users')->assertForbidden();
         $this->actingAs(User::factory()->create(['is_admin' => true]))
-            ->getJson('/admin')->assertOk()->assertJsonPath('metrics.activeUsers', 2);
+            ->getJson('/admin')->assertOk()->assertJsonPath('metrics.activeUsers', null);
+        $this->getJson('/admin/active-users')->assertOk()->assertExactJson(['activeUsers' => 2]);
+        self::assertCount(1, $requests);
+        $this->travel(4)->seconds();
+        $this->getJson('/admin/active-users')->assertOk()->assertExactJson(['activeUsers' => 2]);
+        $this->getJson('/admin/active-users')->assertOk()->assertExactJson(['activeUsers' => 0]);
+        $this->travel(4)->seconds();
         $this->getJson('/admin/active-users')->assertOk()->assertExactJson(['activeUsers' => 0]);
         $this->getJson('/admin/active-users')->assertOk()->assertExactJson(['activeUsers' => null]);
+        self::assertCount(3, $requests);
         foreach ($requests as $exchange) {
             $uri = $exchange['request']->getUri();
             $this->assertSame('/apps/mailmm/channels', $uri->getPath());

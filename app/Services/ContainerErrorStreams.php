@@ -18,6 +18,8 @@ class ContainerErrorStreams
 {
     public const RETENTION_DAYS = 30;
 
+    public const POSITION_CACHE_PREFIX = 'admin-error-log-position:';
+
     private const GATEWAY = 'http://log-reader:8080';
 
     /** @return array<string, array{path: string, service: string, exited: bool}> */
@@ -67,7 +69,7 @@ class ContainerErrorStreams
     /** @param array{path: string, service: string, exited: bool} $source */
     public function read(string $id, array $source, bool $follow, ?Closure $reportReady = null): bool
     {
-        $key = 'admin-error-log-position:'.$id;
+        $key = self::POSITION_CACHE_PREFIX.$id;
         $saved = (int) Cache::get($key, 0);
         $newest = $saved;
         $query = ['since' => max($saved, now()->subDays(self::RETENTION_DAYS)->timestamp)]

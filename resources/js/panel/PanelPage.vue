@@ -19,7 +19,7 @@ import PanelNav from './PanelNav.vue'
 import { PanelHttpError, panelRequest, setPanelUser } from './http'
 import { clearForwardDrafts } from './forwarding'
 import { useArchiveSearch } from './useArchiveSearch'
-import { panelLoginTarget, panelTabs } from './routes'
+import { adminSections, panelLoginTarget, panelTabs } from './routes'
 import type { ErrorsPage, PanelPageData, PanelUser } from './types'
 
 const route = useRoute()
@@ -27,11 +27,14 @@ const router = useRouter()
 const mailbox = useEmailStore()
 const path = computed(() => route.fullPath.split('#')[0])
 const page = shallowRef<PanelPageData | null>(null)
+const messageReadStartedAt = ref(0)
 const { echo } = inject(realtimeKey, { echo: null, configurationFailed: ref(false) })
-const ownerMailbox = computed(() => {
-    const data = page.value
-    return (data?.screen === 'archive' || data?.screen === 'message') && data.can_manage_trash ? data.mailbox_id : undefined
-})
+// The rendered page is temporarily empty when navigating between the archive and a letter.
+const ownerMailbox = ref<number>()
+watch(page, data => {
+    if (data) ownerMailbox.value = (data.screen === 'archive' || data.screen === 'message') && data.can_manage_trash
+        ? data.mailbox_id : undefined
+}, { flush: 'sync' })
 const user = shallowRef<PanelUser | null>(null)
 const tabCache = new Map<string, { data: PanelPageData, fetchedAt: number }>()
 const tabFreshnessMs = 60_000
@@ -99,18 +102,15 @@ const active = computed(() => {
 })
 
 function title(data: PanelPageData) {
-    switch (data.screen) {
-        case 'message': return data.letter.subject || 'Без темы'
-        case 'archive':
-            if (data.user.is_admin) return 'Архив писем'
-            return data.folder === 'trash' ? 'Корзина' : 'Моя почта'
-        case 'dashboard': return 'Обзор почты'
-        case 'errors': return 'Ошибки'
-        case 'login': return 'Вход в панель'
-        case 'mailboxes': return 'Ящики'
-        case 'temporary-mailboxes': return 'Временные ящики'
-        case 'settings': return 'Настройки'
-    }
+    if (data.screen === 'message') return data.letter.subject || 'Без темы'
+    if (data.screen === 'login') return 'Вход в панель'
+    if (data.screen === 'archive' && !data.user.is_admin) return data.folder === 'trash' ? 'Корзина' : 'Моя почта'
+    const section = adminSections[data.screen]
+    return 'title' in section ? section.title : section.label
+}
+
+function sameAccount(a: PanelUser | null, b: PanelUser | null) {
+    return a?.id === b?.id && a?.is_admin === b?.is_admin
 }
 
 function resetAccount() {
@@ -128,6 +128,7 @@ function resetAccount() {
     navigationTarget = ''
     currentRequest?.abort()
     sessionCheck?.abort()
+    ownerMailbox.value = undefined
     page.value = null
     user.value = null
     setPanelUser(null)
@@ -194,6 +195,7 @@ function applyResponse(data: PanelPageData) {
 function invalidateOnSubmit(event: SubmitEvent) {
     if ((event.target as HTMLFormElement).method !== 'post') return
     currentRequest?.abort()
+    if (listRefresh.value === 'loading') listRefresh.value = 'failed'
     tabCache.clear()
 }
 
@@ -238,6 +240,7 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
     }
     if (changingQuery.value) checkExpiry()
     const refreshStartedAt = cached ? mailbox.serverNow() : undefined
+    const readStartedAt = performance.now()
     const request = new AbortController()
     currentRequest = request
     try {
@@ -262,12 +265,12 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
             validatingRequest = request
             const session = await panelRequest<{ user: PanelUser | null }>('/admin/session', { signal: request.signal })
             if (request.signal.aborted) return
-            if (session.user?.id !== data.user?.id || session.user?.is_admin !== data.user?.is_admin) {
+            if (!sameAccount(session.user, data.user)) {
                 await accountChanged(session.user)
                 return
             }
         }
-        if (user.value && (user.value.id !== data.user?.id || user.value.is_admin !== data.user?.is_admin)) {
+        if (user.value && !sameAccount(user.value, data.user)) {
             await accountChanged(data.user)
             return
         }
@@ -275,6 +278,7 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
         user.value = data.user
         setPanelUser(data.user?.id ?? null)
         if (goToLastPage(data)) return
+        if (data.screen === 'message') messageReadStartedAt.value = readStartedAt
         applyResponse(data)
         changingQuery.value = false
         document.title = title(data) + ' · mailmm'
@@ -301,6 +305,7 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
         error.value = cause instanceof PanelHttpError ? cause.message : 'Не удалось загрузить страницу. Проверьте соединение.'
         if (cause instanceof PanelHttpError && (cause.status === 403 || cause.status === 404)) {
             tabCache.clear()
+            ownerMailbox.value = undefined
             page.value = null
             checkAfterLoad = false
             void checkSession()
@@ -342,7 +347,7 @@ async function refreshList() {
     try {
         const data = await panelRequest<PanelPageData>(path.value, { signal: request.signal })
         if (request.signal.aborted) return
-        if (data.screen !== screen || data.user.id !== user.value?.id || data.user.is_admin !== user.value?.is_admin) {
+        if (data.screen !== screen || !sameAccount(data.user, user.value)) {
             await accountChanged(data.user)
             return
         }
@@ -377,6 +382,7 @@ function checkExpiry() {
     }
     if (current.screen === 'message') {
         if (!isCurrent(current.letter)) {
+            ownerMailbox.value = undefined
             page.value = null
             error.value = 'Срок хранения письма истёк.'
             document.title = 'Письмо недоступно · mailmm'
@@ -426,7 +432,7 @@ async function checkSession() {
         const result = await panelRequest<{ user: PanelUser | null }>('/admin/session', { signal: request.signal })
         if (request.signal.aborted) return
         if (!currentRequest && page.value) checkAfterLoad = false
-        if (result.user?.id === user.value?.id && result.user?.is_admin === user.value?.is_admin) {
+        if (sameAccount(result.user, user.value)) {
             if (ownerMailbox.value) void refreshFolder()
             else if (listRefresh.value === 'failed') void refreshList()
             return
@@ -456,40 +462,79 @@ function refreshFolder(): Promise<boolean> {
 
 watch(ownerMailbox, (id, _, onCleanup) => {
     if (!echo || !id) return
-    let seen = -1
+    let seenReset = 0
+    let seenInbox = 0
     let deliveryPending = false
-    function refreshInboxAfterDelivery() {
-        if (!deliveryPending) return
-        if (route.path !== '/admin' || route.query.folder === 'trash') {
-            deliveryPending = false
-            return
-        }
-        if (changingQuery.value || displayedPath.value !== path.value || listRefresh.value === 'loading') return
-        deliveryPending = false
+    function reconcile(reset = seenReset) {
+        seenReset = Math.max(seenReset, reset)
         const data = page.value
-        if (data?.screen === 'archive' && data.folder === 'inbox' && data.mailbox_id === id) void refreshFolder()
+        if ((data?.screen !== 'message' && data?.screen !== 'archive') || data.mailbox_id !== id
+            || displayedPath.value !== path.value || (changingQuery.value && !tabRefreshFailed.value) || document.hidden) return
+        const missedDelivery = data.screen === 'archive' && data.folder === 'inbox'
+            && (deliveryPending || (data.revision !== undefined && seenInbox > data.revision))
+        deliveryPending = false
+        if (missedDelivery || seenReset > (data.reset_revision ?? 0)) void refreshFolder()
     }
-    const stop = watch([page, changingQuery, listRefresh, path], refreshInboxAfterDelivery)
+    // Compare the arriving page with notifications received while its request was in flight.
+    const stop = watch([page, changingQuery], () => {
+        if (!tabRefreshFailed.value) reconcile()
+    })
     let retry: ReturnType<typeof setTimeout> | undefined
+    let renewal: ReturnType<typeof setTimeout> | undefined
     let unsubscribe: (() => void) | undefined
+    let probe: AbortController | undefined
+    function cancelPending() {
+        clearTimeout(renewal)
+        clearTimeout(retry)
+        probe?.abort()
+    }
+    async function checkRevision() {
+        clearTimeout(retry)
+        probe?.abort()
+        const request = new AbortController()
+        probe = request
+        try {
+            const session = await panelRequest<{ user: PanelUser | null, mailbox_id?: number, reset_revision?: number, revision?: number }>(
+                '/admin/session?folder=1', { signal: request.signal })
+            if (request.signal.aborted) return
+            if (!sameAccount(session.user, user.value)) await accountChanged(session.user)
+            else if (session.mailbox_id !== id) await load()
+            else {
+                seenInbox = Math.max(seenInbox, session.revision ?? 0)
+                reconcile(session.reset_revision)
+            }
+        } catch (cause) {
+            if (request.signal.aborted) return
+            if (cause instanceof PanelHttpError && cause.status === 401) await requireLogin()
+            else retry = setTimeout(checkRevision, 5000)
+        }
+    }
     function subscribe() {
+        cancelPending()
         unsubscribe?.()
         unsubscribe = subscribeMailbox(echo!, id!, {
-            ready() { void refreshFolder() },
-            disconnected() {},
+            ready(_socket, grant) {
+                clearTimeout(renewal)
+                if (grant) {
+                    const remaining = Date.parse(grant.grantExpiresAt) - Date.parse(grant.serverTime)
+                    // The same socket reuses its grant until the server deadline has passed.
+                    if (Number.isFinite(remaining)) {
+                        renewal = setTimeout(subscribe, Math.min(Math.max(remaining + 1, 1), 2_147_483_647))
+                    }
+                }
+                void checkRevision()
+            },
+            disconnected: cancelPending,
             delivery() {
-                if (document.hidden) return
+                if (document.hidden || route.path !== '/admin' || route.query.folder === 'trash') return
                 deliveryPending = true
-                refreshInboxAfterDelivery()
+                reconcile()
             },
-            folderChanged(epoch) {
-                const data = page.value
-                if (data?.screen !== 'archive' && data?.screen !== 'message') return
-                if (epoch <= Math.max(seen, data.reset_revision ?? -1)) return
-                seen = epoch
-                if (!document.hidden) void refreshFolder()
+            folderChanged: reconcile,
+            revoked() {
+                ownerMailbox.value = undefined
+                void load()
             },
-            revoked() { void load() },
             denied(status) {
                 if ([401, 403, 419].includes(status)) void refreshFolder()
                 else retry = setTimeout(subscribe, 5000)
@@ -497,8 +542,8 @@ watch(ownerMailbox, (id, _, onCleanup) => {
         })
     }
     subscribe()
-    onCleanup(() => { stop(); clearTimeout(retry); unsubscribe?.() })
-})
+    onCleanup(() => { stop(); cancelPending(); unsubscribe?.() })
+}, { flush: 'sync' })
 
 async function logout() {
     if (signingOut.value) return
@@ -631,7 +676,7 @@ onBeforeUnmount(() => {
             <Archive v-else-if="page?.screen === 'archive'" :page="page" :refresh="listRefresh" :refresh-folder="refreshFolder"
                 :search-value="archiveSearch.value" :search-status="archiveSearchStatus" @search-input="archiveSearch.edit" @search="archiveSearch.submit"
                 @retry="refreshList" @rule-updated="page = { ...page, forwarding: $event }" />
-            <Message v-else-if="page?.screen === 'message'" :page="page" :refresh-folder="refreshFolder" />
+            <Message v-else-if="page?.screen === 'message'" :page="page" :refresh-folder="refreshFolder" :read-started-at="messageReadStartedAt" />
             <Mailboxes v-else-if="page?.screen === 'mailboxes'" :key="mailboxFormKey" :page="page" :awaiting-page="changingQuery" @navigate="openReceipt"
                 @credentials-issued="page = { ...page, credentials: $event }" />
             <TemporaryMailboxes v-else-if="page?.screen === 'temporary-mailboxes'" :page="page" :refresh="listRefresh"

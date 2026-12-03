@@ -97,18 +97,27 @@ class ForwardingMimeTest extends TestCase
         $this->assertStringContainsString("DKIM-Signature: folded\r\n\tvalue\r\n", $out);
     }
 
-    public static function arcHeaderCopies(): array
+    public static function upstreamArcFields(): array
     {
-        return ['public copy' => ['Subject:Receipt', true], 'private copy' => ['Bcc:blind@private.test', false]];
+        return [
+            'public results and header copy' => ['Subject:Receipt', "dkim=pass;\r\n spf=neutral", true],
+            'domains published in From' => ['Subject:Receipt', "dmarc=pass header.from=example.org;\r\n dkim=pass header.d=EXAMPLE.ORG", true],
+            'different signing domain' => ['Subject:Receipt', 'dmarc=pass header.from=example.org; dkim=pass header.d=private.test', false],
+            'address in the author domain' => ['Subject:Receipt', 'dmarc=pass header.from=blind@example.org', false],
+            'extra property after public domain' => ['Subject:Receipt', 'dkim=pass header.d=example.org header.i=blind@private.test', false],
+            'private header copy' => ['Bcc:blind@private.test', 'dkim=pass', false],
+            'envelope recipient in a result' => ['Subject:Receipt', "spf=pass\r\n smtp.rcptto=blind@private.test", false],
+            'delivery trace in a comment' => ['Subject:Receipt', 'dkim=pass (internal delivery note)', false],
+        ];
     }
 
-    #[DataProvider('arcHeaderCopies')]
-    public function test_manual_keeps_a_public_arc_chain_and_removes_the_entire_chain_with_a_private_copy(string $copy, bool $keep): void
+    #[DataProvider('upstreamArcFields')]
+    public function test_only_manual_forwarding_removes_arc_chains_with_private_metadata(string $copy, string $results, bool $keep): void
     {
         $chain = "ARC-Seal: i=2; cv=pass; b=two\r\nARC-Message-Signature: i=2; b=two\r\n"
             ."ARC-Authentication-Results: i=2; second.test; arc=pass\r\n"
             ."ARC-Seal: i=1; cv=none; b=one\r\nARC-Message-Signature: i=1; z=".$copy."; b=one\r\n"
-            ."ARC-Authentication-Results: i=1; first.test; dkim=pass\r\n";
+            .'ARC-Authentication-Results: i=1; first.test; '.$results."\r\n";
         $wire = ForwardingMime::manual($chain.$this->original(), self::ID, 'mx.test; none')->toString();
         if ($keep) {
             $this->assertStringContainsString($chain, $wire);
@@ -117,6 +126,8 @@ class ForwardingMimeTest extends TestCase
             $this->assertStringNotContainsString('blind@private.test', $wire);
         }
         $this->assertStringContainsString("DKIM-Signature: folded\r\n\tvalue\r\n", $wire);
+        $automatic = ForwardingMime::automatic($chain.$this->original(), self::ID, 'mx.test; none')->toString();
+        $this->assertStringContainsString($chain, $automatic);
     }
 
     public function test_invalid_originals_are_refused_before_smtp(): void

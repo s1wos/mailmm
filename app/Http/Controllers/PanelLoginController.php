@@ -6,6 +6,7 @@ use App\Http\Requests\PanelLoginRequest;
 use App\Http\Responses\PanelResponse;
 use App\Models\User;
 use App\Services\MailboxSocketGrant;
+use App\Services\PanelMessages;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -18,7 +19,9 @@ class PanelLoginController extends Controller
 {
     public function session(Request $request): JsonResponse
     {
-        return response()->json(['user' => PanelResponse::user($request)]);
+        $folder = $request->boolean('folder') ? PanelMessages::folderState($request->user()) : [];
+
+        return response()->json(['user' => PanelResponse::user($request)] + $folder);
     }
 
     public function show(Request $request): View|JsonResponse

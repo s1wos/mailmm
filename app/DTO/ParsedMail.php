@@ -11,5 +11,6 @@ readonly class ParsedMail
         public ?string $bodyText,
         public array $attachments,
         public ?string $fromName = null,
+        public bool $mayHavePreview = true,
     ) {}
 }

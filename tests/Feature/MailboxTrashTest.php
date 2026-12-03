@@ -90,6 +90,9 @@ class MailboxTrashTest extends TestCase
         $moved = $this->putJson($path, ['expected_reset_revision' => $revision])->assertOk()
             ->assertJsonPath('folder', 'trash')->assertJsonPath('message_id', $id)->json('reset_revision');
         $this->useSession($panel);
+        $this->getJson('/admin/session?folder=1')->assertOk()->assertJsonPath('user.id', $owner->id)
+            ->assertJsonPath('mailbox_id', $box->id)->assertJsonPath('reset_revision', $moved)
+            ->assertJsonMissingPath('messages')->assertJsonMissingPath('letter');
         $this->getJson('/admin')->assertOk()->assertJsonPath('messages.total', 34)->assertJsonPath('reset_revision', $moved);
         $this->getJson('/admin?folder=trash')->assertOk()->assertJsonPath('messages.total', 1)
             ->assertJsonPath('messages.data.0.id', $id)->assertJsonPath('can_manage_trash', true);
@@ -117,6 +120,18 @@ class MailboxTrashTest extends TestCase
         Event::assertDispatchedTimes(MailboxFolderChanged::class, 2);
         Event::assertNotDispatched(NewMessageReceived::class);
         $this->assertDatabaseEmpty('mail_forwards');
+    }
+
+    public function test_panel_inbox_and_session_report_publications_even_when_no_folder_move_occurred(): void
+    {
+        $owner = $this->owner();
+        $this->actingAs($owner)->getJson('/admin')->assertOk()
+            ->assertJsonPath('revision', 0)->assertJsonPath('reset_revision', 0);
+        $this->letter($owner->mailbox);
+        foreach (['/admin/session?folder=1', '/admin'] as $url) {
+            $this->getJson($url)->assertOk()->assertJsonPath('mailbox_id', $owner->mailbox->id)
+                ->assertJsonPath('revision', 1)->assertJsonPath('reset_revision', 0);
+        }
     }
 
     public function test_replays_preserve_timestamp_and_stale_opposite_requests_cannot_change_state(): void

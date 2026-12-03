@@ -2,19 +2,122 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import type { Ref } from 'vue'
+import { shallowReactive, type Ref } from 'vue'
 import { loadComponent, mountSsrComponent } from './vueFixture.ts'
 
-const page = { userId: 17, messageId: 42, initialForwards: [], availability: { available: true, reason: null, content: 'original' } }
+const page = { userId: 17, messageId: 42, readStartedAt: 0, initialForwards: [], availability: { available: true, reason: null, content: 'original' } }
 const operation = { id: 'f1', mode: 'manual', status: 'queued', destination: 'reader@example.test',
-    request_id: 'first', error_code: null, created_at: '2026-11-24T12:00:00Z' }
+    request_id: 'first', error_code: null, created_at: '2026-11-24T12:00:00Z', updated_at: '2026-11-24T12:00:00Z' }
 
-async function mount(pageProps: object) {
+async function mount<T extends object>(pageProps: T) {
     const component = await loadComponent('/resources/js/panel/MessageForwarding.vue')
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/messages/:id', component }] })
     await router.push('/admin/messages/42')
-    return { router, ...mountSsrComponent<{ to: Ref<string>, open: () => Promise<void>, send: () => Promise<void> }>(component, { ...pageProps }, router) }
+    const props = shallowReactive({ ...pageProps })
+    return { props, router, ...mountSsrComponent<{ to: Ref<string>, open: () => Promise<void>, send: () => Promise<void> }>(component, props, router) }
 }
+
+test('an open card enables forwarding when a fresh read lifts the pause', async t => {
+    const card = await mount({ ...page, availability: { ...page.availability, available: false, reason: 'mode_disabled' as string | null } })
+    t.after(card.unmount)
+    assert.match(await card.html(), /Ручная пересылка выключена/)
+
+    card.props.availability = page.availability
+    await flush()
+    assert.match(await card.html(), /id="forward"/)
+})
+
+test('a disabled POST is superseded only by a page read started after the rejection', async t => {
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 'mode_disabled' }, { status: 422 }))
+    const card = await mount(page)
+    t.after(card.unmount)
+    card.state.to.value = operation.destination
+    await card.state.send()
+    card.props.availability = { ...page.availability }
+    await flush()
+    assert.match(await card.html(), /Ручная пересылка выключена/)
+
+    card.props.readStartedAt = performance.now() + 1
+    card.props.availability = { ...page.availability }
+    await flush()
+    assert.match(await card.html(), /id="forward"/)
+})
+
+test('an open card shows a later bounce when its message is refreshed', async t => {
+    const accepted = { ...operation, status: 'accepted', error_code: null as string | null }
+    const card = await mount({ ...page, initialForwards: [accepted] })
+    t.after(card.unmount)
+    assert.match(await card.html(), /Передано почтовому серверу/)
+
+    card.props.initialForwards = [{ ...accepted, status: 'bounced', error_code: 'permanent_bounce', updated_at: '2026-11-24T13:00:00Z' }]
+    await flush()
+    const html = await card.html()
+    assert.match(html, /Письмо вернулось/)
+    assert.match(html, /доставка на этот адрес невозможна/)
+    assert.doesNotMatch(html, /Передано почтовому серверу/)
+})
+
+test('overlapping page reads preserve a local submission and its latest status', async t => {
+    const accepted = { ...operation, status: 'accepted', updated_at: '2026-11-24T12:05:00Z' }
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ forward: accepted }, { status: 202 }))
+    const card = await mount({ ...page, initialForwards: [] as typeof operation[] })
+    t.after(card.unmount)
+    card.state.to.value = operation.destination
+    await card.state.send()
+
+    // The page request started before the POST and did not see it.
+    card.props.initialForwards = []
+    await flush()
+    assert.match(await card.html(), /Передано почтовому серверу/)
+
+    card.props.initialForwards = [operation]
+    await flush()
+    assert.match(await card.html(), /Передано почтовому серверу/)
+
+    card.props.readStartedAt = performance.now() + 1
+    card.props.initialForwards = []
+    await flush()
+    assert.doesNotMatch(await card.html(), /reader@example\.test/)
+})
+
+test('an overlapping status poll preserves refreshed rows and applies newer bounces', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const poll = Promise.withResolvers<Response>()
+    const fetch = t.mock.method(globalThis, 'fetch', () => poll.promise)
+    const second = { ...operation, id: 'f2', destination: 'second@example.test' }
+    const card = await mount({ ...page, initialForwards: [operation, second] })
+    t.after(card.unmount)
+    t.mock.timers.tick(5_000)
+    assert.equal(fetch.mock.callCount(), 1)
+
+    card.props.initialForwards = [
+        { ...operation, status: 'bounced', updated_at: '2026-11-24T13:00:00Z' },
+        { ...second, status: 'accepted', updated_at: '2026-11-24T13:00:00Z' },
+    ]
+    await flush()
+    poll.resolve(Response.json({ forwards: [{ ...second, status: 'bounced', updated_at: '2026-11-24T14:00:00Z' }] }))
+    await flush()
+    assert.equal((await card.html()).match(/Письмо вернулось/g)?.length, 2)
+    t.mock.timers.tick(10_000)
+    assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('a retried POST for an older forward cannot displace the tenth newer operation', async t => {
+    const old = { ...operation, status: 'accepted' }
+    const recent = Array.from({ length: 10 }, (_, i) => ({
+        ...old, id: 'new-' + i, destination: 'new-' + i + '@example.test', created_at: '2026-11-25T12:00:00Z',
+    }))
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ forward: old }, { status: 202 }))
+    const card = await mount({ ...page, initialForwards: [] as typeof operation[] })
+    t.after(card.unmount)
+    card.state.to.value = operation.destination
+    await card.state.send()
+    card.props.initialForwards = recent
+    await flush()
+    const html = await card.html()
+    assert.equal((html.match(/new-\d@example\.test/g) ?? []).length, 10)
+    assert.doesNotMatch(html, /reader@example\.test/)
+})
 
 test('following the public action on an already open card expands the recipient field at the hash target', async t => {
     const card = await mount(page)
@@ -25,7 +128,7 @@ test('following the public action on an already open card expands the recipient 
     const html = await card.html()
     assert.match(html, /<input\b(?=[^>]*id="forward")(?=[^>]*name="to")(?=[^>]*inputmode="email")[^>]*>/)
     assert.match(html, /«От кого» получатель увидит адрес исходного отправителя/)
-    assert.match(html, /Если оригинал недоступен, копия придёт с адреса MailMM/)
+    assert.match(html, /Если оригинал недоступен или в нём нет корректного адреса отправителя, копия придёт с адреса MailMM/)
 })
 
 test('the archive form describes the stored copy and accepts the chosen recipient', async t => {

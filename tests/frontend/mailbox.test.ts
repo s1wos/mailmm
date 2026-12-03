@@ -853,8 +853,15 @@ test('a successful retry after an HTTP-date supplies the selected message', asyn
     assert.equal(store.detailError, '')
 })
 
-for (const leave of ['back', 'other message', 'mailbox change']) {
-    test(leave + ' cancels a scheduled detail retry', async t => {
+type MailboxAction = (store: ReturnType<typeof useEmailStore>) => void | Promise<void>
+
+const detailExitActions: Record<string, MailboxAction> = {
+    back: store => store.closeMessage(),
+    'other message': store => store.openMessage(3),
+    'mailbox change': store => store.resetSession(),
+}
+for (const [name, leave] of Object.entries(detailExitActions)) {
+    test(name + ' cancels a scheduled detail retry', async t => {
         t.mock.timers.enable({ apis: ['setTimeout'] })
         const store = useEmailStore()
         store.mailbox = first
@@ -863,9 +870,7 @@ for (const leave of ['back', 'other message', 'mailbox change']) {
             ? new Response(null, { status: 429, headers: { 'Retry-After': '1' } }) : detail(3))
         await store.openMessage(4)
         assert.equal(store.detailFailure, 'rate-limited')
-        if (leave === 'back') store.closeMessage()
-        else if (leave === 'other message') await store.openMessage(3)
-        else store.resetSession()
+        await leave(store)
         const count = read.mock.callCount()
         t.mock.timers.tick(10_000)
         assert.equal(read.mock.callCount(), count)
@@ -965,7 +970,13 @@ test('a sleeping offline device drops an expired mailbox even when its monotonic
     assert.deepEqual(store.messages, [])
 })
 
-for (const revokedEndpoint of ['/api/email', '/api/messages', '/api/messages/4', '/api/messages?cursor=older']) {
+const mailboxReads: Record<string, MailboxAction> = {
+    '/api/email': store => store.refresh(),
+    '/api/messages': store => store.refresh(),
+    '/api/messages/4': store => store.openMessage(4),
+    '/api/messages?cursor=older': store => store.loadMore(),
+}
+for (const [revokedEndpoint, read] of Object.entries(mailboxReads)) {
     test('HTTP 401 at ' + revokedEndpoint + ' clears the previous owner and cached mail', async (t) => {
         let revoked = false
         t.mock.method(globalThis, 'fetch', async (url: string) => {
@@ -979,9 +990,7 @@ for (const revokedEndpoint of ['/api/email', '/api/messages', '/api/messages/4',
         assert.equal(store.detail?.id, 4)
         assert.equal(store.panelUrl, '/admin')
         revoked = true
-        if (revokedEndpoint.includes('?')) await store.loadMore()
-        else if (revokedEndpoint.endsWith('/4')) await store.openMessage(4)
-        else await store.refresh()
+        await read(store)
         assert.equal(store.mailbox, null)
         assert.equal(store.detail, null)
         assert.equal(store.panelUrl, null)

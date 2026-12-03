@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\DTO\PostfixReceipt;
 use App\Exceptions\ForwardingCheckFailed;
+use App\Models\Email;
 use App\Models\MailboxForwardingRule;
 use App\Models\MailForward;
 use App\Models\Message;
@@ -13,6 +14,7 @@ use App\Services\ForwardingMarker;
 use App\Services\MailDeliveryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\ParallelTesting;
 use Illuminate\Support\Facades\Storage;
@@ -70,6 +72,55 @@ final class ForwardingIngressTest extends TestCase
             && $request->body() === Storage::disk('local')->get($mail->raw_path));
         $this->assertSame('queued', MailForward::sole()->status);
         $this->assertDatabaseCount('mail_forwards', 1);
+    }
+
+    public function test_guest_intake_skips_the_rule_lookup_and_forwarding_mailbox_lock(): void
+    {
+        $guest = Email::create(['email' => 'guest@mail.test', 'expires_at' => now()->addHour()]);
+        DB::enableQueryLog();
+        app(MailDeliveryService::class)->deliver($guest->email, "Subject: guest\r\n\r\nReceipt");
+        $queries = array_column(DB::getQueryLog(), 'query');
+        self::assertSame([], array_values(array_filter($queries, fn ($sql) => str_contains($sql, '"mailbox_forwarding_rules"')
+            || (str_contains($sql, 'from "emails"') && str_contains($sql, '"owner_user_id" is not null')))));
+        self::assertFalse(Message::sole()->is_pending);
+        $this->assertDatabaseEmpty('mail_forwards');
+    }
+
+    public function test_delivery_locks_the_forwarding_mailbox_before_publishing_and_records_missing_ingress_once(): void
+    {
+        DB::enableQueryLog();
+        $letter = $this->ingest(null);
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        $mailbox = $queries->search(fn ($sql) => str_contains($sql, 'from "emails"') && str_contains($sql, '"owner_user_id" is not null'));
+        $publication = $queries->search(fn ($sql) => str_starts_with($sql, 'update "messages" set "is_pending"'));
+        self::assertIsInt($mailbox);
+        self::assertIsInt($publication);
+        self::assertLessThan($publication, $mailbox);
+        if (DB::getDriverName() === 'pgsql') {
+            self::assertStringContainsString('for update', $queries[$mailbox]);
+        }
+        self::assertFalse($letter->is_pending);
+        self::assertSame('ingress_unavailable', MailForward::sole()->error_code);
+        Http::assertNothingSent();
+    }
+
+    public function test_the_forwarding_mailbox_is_locked_only_after_the_original_and_attachments_are_ready(): void
+    {
+        $owner = User::factory()->create();
+        $box = $owner->mailbox()->create(['email' => $owner->email]);
+        $raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nReceipt\r\n"
+            ."--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=proof.bin\r\n\r\nproof\r\n--b--\r\n";
+        $original = Message::originalPath(hash('sha256', $box->email."\0".$raw));
+        $attachment = substr($original, 0, -4).'-0';
+        $written = [];
+        DB::listen(function ($query) use ($original, $attachment, &$written) {
+            if (str_starts_with($query->sql, 'select * from "emails"') && str_contains($query->sql, '"owner_user_id" is not null')) {
+                $disk = Storage::disk('local');
+                $written[] = [$disk->get($original), $disk->get($attachment)];
+            }
+        });
+        app(MailDeliveryService::class)->deliver($box->email, $raw);
+        self::assertSame([[$raw, 'proof']], $written);
     }
 
     public static function ineligibleAutomaticReceiptDates(): array

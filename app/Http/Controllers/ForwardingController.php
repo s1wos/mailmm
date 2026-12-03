@@ -29,9 +29,9 @@ final class ForwardingController
         abort_if(ForwardingRequests::automaticSince() === null, 403, 'Автопересылка отключена.');
     }
 
-    private function version(Request $request): int
+    private function version(Request $request, int $minimum = 1): int
     {
-        return (int) $request->validate(['version' => ['required', 'integer', 'min:1']],
+        return (int) $request->validate(['version' => ['required', 'integer', 'min:'.$minimum]],
             ['version.*' => 'Обновите настройки пересылки.'])['version'];
     }
 
@@ -39,7 +39,7 @@ final class ForwardingController
     {
         $password = $request->validate(['current_password' => ['required', 'string']],
             ['current_password.*' => 'Введите текущий пароль.'])['current_password'];
-        $rule = ForwardingRules::register($request->user(), $this->destination($request), $password);
+        $rule = ForwardingRules::register($request->user(), $this->destination($request), $password, $this->version($request, minimum: 0));
 
         return response()->json(['forwarding' => $rule->panelData()]);
     }

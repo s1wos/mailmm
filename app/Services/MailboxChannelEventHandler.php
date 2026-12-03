@@ -13,7 +13,10 @@ class MailboxChannelEventHandler extends EventHandler
         $member = $channel->find($connection);
         if ($member instanceof MailboxChannelMember) {
             $member->confirm(
-                fn () => parent::afterSubscribe($channel, $connection),
+                fn () => $this->sendSubscriptionSucceeded($channel, $connection, [
+                    'grantExpiresAt' => $member->data('grantExpiresAt'),
+                    'serverTime' => now()->toISOString(),
+                ]),
                 fn () => $this->sendSubscriptionError($connection, $channel->name(), 'AccessRevoked', 'Mailbox access expired'),
             );
 

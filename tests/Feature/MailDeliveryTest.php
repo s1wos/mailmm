@@ -7,10 +7,13 @@ use App\Models\Email;
 use App\Models\MailboxDomain;
 use App\Models\Message;
 use App\Models\User;
+use App\Services\MailImageUrl;
+use App\Services\MailParserService;
 use Illuminate\Broadcasting\Broadcasters\NullBroadcaster;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Queue\WorkerOptions;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -310,6 +313,98 @@ class MailDeliveryTest extends TestCase
             ->assertJsonPath('data.html_preview', null);
     }
 
+    public function test_plain_body_with_attached_html_and_image_opens_without_reading_the_original(): void
+    {
+        $raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+            ."--b\r\nContent-Type: text/plain\r\n\r\nReceipt\r\n"
+            ."--b\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=page.html\r\n\r\nPrivate attachment\r\n"
+            ."--b\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=logo.png\r\n\r\nbytes\r\n--b--\r\n";
+        self::assertSame(0, $this->deliver('reader@mail.test', $raw));
+        $letter = Message::sole();
+        $disk = Storage::disk('local');
+        Storage::expects('disk')->never()->andReturn($disk);
+        $alternatives = [];
+        self::assertNull($letter->htmlPreview($alternatives));
+        self::assertSame([], $alternatives);
+        self::assertSame('Receipt', $letter->readableBody());
+        self::assertCount(2, $letter->attachments);
+    }
+
+    public function test_readers_exclude_named_text_files_from_older_stored_bodies_when_the_original_is_available(): void
+    {
+        $this->withoutVite();
+        $owner = User::factory()->create(['email' => 'reader@mail.test']);
+        $owner->mailbox()->create(['email' => $owner->email]);
+        $raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+            ."--b\r\nContent-Type: text/plain\r\n\r\nSee notes.\r\n"
+            ."--b\r\nContent-Type: text/plain; name=notes.txt\r\n\r\nYour code: 123456\r\n--b--\r\n";
+        self::assertSame(0, $this->deliver($owner->email, $raw));
+        $letter = Message::sole();
+        $stored = "See notes.\nYour code: 123456";
+        $file = Arr::only($letter->attachments[0], ['filename', 'mime', 'path', 'size']);
+        $letter->update(['body_text' => $stored, 'attachments' => [$file]]);
+        $disk = Storage::disk('local');
+        $disk->delete($letter->raw_path);
+        self::assertSame($stored, $letter->fresh()->readableBody());
+        $disk->put($letter->raw_path, $raw);
+        $this->actingAs($owner);
+        foreach (['api' => 'data', 'admin' => 'letter'] as $scope => $key) {
+            $this->getJson("/$scope/messages/$letter->id")->assertOk()->assertJsonPath("$key.body_text", 'See notes.');
+        }
+        $disk->delete($letter->raw_path);
+        self::assertSame('See notes.', $letter->fresh()->readableBody());
+        $this->travel(31)->minutes();
+        self::assertSame($stored, $letter->fresh()->readableBody());
+    }
+
+    public function test_readers_reuse_the_verified_mime_preview_and_its_original_plain_alternative(): void
+    {
+        $raw = "Content-Type: multipart/alternative; boundary=b\r\n\r\n"
+            ."--b\r\nContent-Type: text/plain\r\n\r\nOrder summary\r\n"
+            ."--b\r\nContent-Type: text/html\r\n\r\n<p>Order<img src=\"https://shop.test/receipt.png\"></p>\r\n--b--\r\n";
+        self::assertSame(0, $this->deliver('reader@mail.test', $raw));
+        $this->partialMock(MailParserService::class)->expects('htmlPreview')->once()->passthru();
+        $letter = Message::sole();
+        $preview = $letter->htmlPreview();
+        self::assertMatchesRegularExpression('~src="/mail-images/'.$letter->id.'/[\w-]+"~', $preview ?? '');
+        preg_match('~/mail-images/\d+/([\w-]+)~', $preview, $matches);
+        self::assertSame('https://shop.test/receipt.png', MailImageUrl::destination($letter->id, $matches[1]));
+        $alternatives = [];
+        self::assertSame($preview, $letter->fresh()->htmlPreview($alternatives));
+        self::assertSame(['Order summary'], $alternatives);
+    }
+
+    public function test_older_plain_mail_learns_its_mime_type_only_after_verifying_the_original(): void
+    {
+        $raw = "Content-Type: text/plain\r\n\r\nNote";
+        self::assertSame(0, $this->deliver('reader@mail.test', $raw));
+        $letter = Message::sole();
+        $letter->update(['mime_may_have_preview' => null]);
+        $disk = Storage::disk('local');
+        $disk->put($letter->raw_path, str_replace('Note', 'Fake', $raw));
+        self::assertNull($letter->htmlPreview());
+        self::assertNull($letter->fresh()->mime_may_have_preview);
+        $disk->put($letter->raw_path, $raw);
+        self::assertNull($letter->htmlPreview());
+        self::assertFalse($letter->fresh()->mime_may_have_preview);
+    }
+
+    public function test_a_cache_outage_still_renders_verified_html(): void
+    {
+        self::assertSame(0, $this->deliver('reader@mail.test', "Content-Type: text/html\r\n\r\n<p>Receipt</p>"));
+        config(['cache.default' => 'unavailable']);
+        self::assertStringContainsString('<p>Receipt</p>', Message::sole()->htmlPreview() ?? '');
+    }
+
+    public function test_large_previews_remain_readable_without_storing_an_oversized_cache_entry(): void
+    {
+        $body = str_repeat('Order ', 50000);
+        self::assertSame(0, $this->deliver('reader@mail.test', "Content-Type: text/html\r\n\r\n<p>$body</p>"));
+        config(['cache.default' => 'database']);
+        self::assertStringContainsString($body, Message::sole()->htmlPreview() ?? '');
+        self::assertFalse(DB::table('cache')->where('key', 'like', '%mail-preview:%')->exists());
+    }
+
     public function test_bcc_delivers_only_to_the_envelope_recipient_using_server_time_and_private_files(): void
     {
         Event::fake([NewMessageReceived::class]);
@@ -477,8 +572,27 @@ class MailDeliveryTest extends TestCase
         self::assertSame("Hello & welcome!\nSecond line.", $delivered->body_text);
         self::assertSame('<p>Previously stored HTML</p>', $delivered->body_html);
         self::assertCount(3, $delivered->attachments);
+        self::assertSame('notes.txt', $delivered->attachments[2]['filename']);
+        self::assertTrue($delivered->attachments[2]['body_text_checked']);
         self::assertSame('Additional note.', $disk->get($delivered->attachments[2]['path']));
         $disk->assertMissing($obsoletePath);
+    }
+
+    public function test_publication_defers_if_a_retry_has_replaced_the_registered_file_manifest(): void
+    {
+        $otherPath = 'mail/other-parser-attachment';
+        Message::created(function (Message $pending) use ($otherPath) {
+            $files = $pending->attachments;
+            $files[0]['path'] = $otherPath;
+            $pending->update(['attachments' => $files]);
+        });
+        self::assertSame(75, $this->deliver('guest@mail.test'));
+        self::assertTrue(Message::sole()->is_pending);
+        Storage::disk('local')->assertMissing($otherPath);
+        self::assertSame(0, $this->deliver('guest@mail.test'));
+        $delivered = Message::sole();
+        self::assertFalse($delivered->is_pending);
+        self::assertSame("\x00\xff", Storage::disk('local')->get($delivered->attachments[0]['path']));
     }
 
     public function test_notification_failure_does_not_defer_or_duplicate_saved_mail(): void

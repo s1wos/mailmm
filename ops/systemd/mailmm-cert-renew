@@ -20,31 +20,31 @@ compose --profile acme run --rm --no-deps -T \
     --deploy-hook 'touch /renew-state/nginx.pending /renew-state/inbound.pending /renew-state/outbound.pending' || status=$?
 
 # Keep each marker until its service has accepted the new certificate configuration.
-if [ -f "$state/nginx.pending" ]; then
-    if compose exec -T nginx nginx -t && compose exec -T nginx nginx -s reload; then
-        rm "$state/nginx.pending"
+reload_pending() {
+    marker=$state/$1.pending
+    label=$2
+    shift 2
+    [ -f "$marker" ] || return 0
+    if "$@"; then
+        rm "$marker"
     else
-        echo 'MailMM certificate reload failed for nginx. A retry is pending.' >&2
+        echo "MailMM certificate reload failed for $label. A retry is pending." >&2
         status=1
     fi
-fi
-if [ -f "$state/inbound.pending" ]; then
-    if compose exec -T smtp postfix reload; then
-        rm "$state/inbound.pending"
-    else
-        echo 'MailMM certificate reload failed for inbound Postfix. A retry is pending.' >&2
-        status=1
-    fi
-fi
-if [ -f "$state/outbound.pending" ]; then
+}
+
+reload_nginx() {
+    compose exec -T nginx nginx -t && compose exec -T nginx nginx -s reload
+}
+
+reload_outbound() {
     # A stopped relay loads the renewed certificate when it starts.
-    if outbound=$(docker ps -q --filter status=running --filter label=com.docker.compose.project=mailmm \
+    outbound=$(docker ps -q --filter status=running --filter label=com.docker.compose.project=mailmm \
         --filter label=com.docker.compose.service=outbound) &&
-        { [ -z "$outbound" ] || docker exec "$outbound" postfix reload; }; then
-        rm "$state/outbound.pending"
-    else
-        echo 'MailMM certificate reload failed for outbound Postfix. A retry is pending.' >&2
-        status=1
-    fi
-fi
+        { [ -z "$outbound" ] || docker exec "$outbound" postfix reload; }
+}
+
+reload_pending nginx nginx reload_nginx
+reload_pending inbound 'inbound Postfix' compose exec -T smtp postfix reload
+reload_pending outbound 'outbound Postfix' reload_outbound
 exit "$status"

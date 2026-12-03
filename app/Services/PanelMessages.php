@@ -25,12 +25,14 @@ final class PanelMessages
         return $query;
     }
 
-    /** Includes pending deliveries so the archive knows when its cached total can change. */
-    public static function archiveCandidates(User $user, string $folder): Builder
+    public static function archiveCandidates(User $user, string $folder, ?int $mailboxId): Builder
     {
-        $query = self::restrictToUser(Message::unexpired(), $user);
+        $query = Message::retained();
+        if ($user->is_admin) {
+            return $query;
+        }
 
-        return $user->is_admin ? $query : $query->inOwnerFolder($user->id, $folder);
+        return $mailboxId === null ? $query->whereRaw('1 = 0') : $query->where('email_id', $mailboxId)->inOwnerFolder($user->id, $folder);
     }
 
     public static function matchingSenderOrSubject(Builder $query, string $search): Builder
@@ -81,7 +83,7 @@ final class PanelMessages
             return ['can_manage_trash' => false];
         }
         $box = $user->mailbox()->activePermanent()->leftJoin('mailbox_inbox_states', 'email_id', '=', 'emails.id')
-            ->select(['emails.id', 'reset_revision']);
+            ->select(['emails.id', 'reset_revision', 'revision']);
         if ($messageId !== null) {
             $box->selectSub(DB::table('mailbox_message_trash')->select('message_id')
                 ->where('owner_user_id', $user->id)->where('message_id', $messageId), 'trashed_message_id');
@@ -92,6 +94,8 @@ final class PanelMessages
         }
 
         return ['can_manage_trash' => true, 'mailbox_id' => $state->id, 'reset_revision' => (int) $state->reset_revision]
-            + ($messageId !== null ? ['folder' => $state->trashed_message_id ? 'trash' : 'inbox'] : []);
+            + ($messageId !== null
+                ? ['folder' => $state->trashed_message_id ? 'trash' : 'inbox']
+                : ['revision' => (int) $state->revision]);
     }
 }

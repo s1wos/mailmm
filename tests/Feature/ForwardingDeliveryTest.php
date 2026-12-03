@@ -72,10 +72,11 @@ class ForwardingDeliveryTest extends TestCase
             'status' => 'queued']);
     }
 
-    private function manualWire(): string
+    private function manualWire(string $expectedProfile): string
     {
         $op = $this->operation();
-        $this->mock(ForwardingTransport::class)->shouldReceive('send')->once()->andReturnUsing(function ($profile, $message) use (&$wire) {
+        $this->mock(ForwardingTransport::class)->shouldReceive('send')->once()->andReturnUsing(function ($profile, $message) use (&$wire, $expectedProfile) {
+            $this->assertSame($expectedProfile, $profile);
             $wire = $message->toString();
         });
         app(ForwardingDelivery::class)->send($op->id);
@@ -87,6 +88,25 @@ class ForwardingDeliveryTest extends TestCase
     public static function manualInitiators(): array
     {
         return ['mailbox owner' => [false], 'archive administrator' => [true]];
+    }
+
+    public function test_the_worker_reads_the_original_after_releasing_the_claim_locks(): void
+    {
+        $op = $this->operation();
+        $transactionLevel = DB::transactionLevel();
+        $disk = Storage::disk('local');
+        $storage = \Mockery::mock($disk);
+        $storage->shouldReceive('readStream')->once()->with($this->message->raw_path)
+            ->andReturnUsing(function ($path) use ($disk, $transactionLevel, $op) {
+                self::assertSame($transactionLevel, DB::transactionLevel());
+                self::assertSame('preparing', $op->fresh()->status);
+
+                return $disk->readStream($path);
+            });
+        Storage::set('local', $storage);
+        $this->mock(ForwardingTransport::class)->shouldReceive('send')->once();
+        app(ForwardingDelivery::class)->send($op->id);
+        self::assertSame('accepted', $op->fresh()->status);
     }
 
     #[DataProvider('manualInitiators')]
@@ -269,7 +289,7 @@ class ForwardingDeliveryTest extends TestCase
     public function test_archived_letter_without_a_usable_sender_can_be_forwarded_with_an_explicit_unknown_author(string $archivedFrom): void
     {
         $this->message->update(['raw_path' => null, 'raw_size' => null, 'raw_sha256' => null, 'from' => $archivedFrom]);
-        $mail = (new MailMimeParser)->parse($this->manualWire(), false);
+        $mail = (new MailMimeParser)->parse($this->manualWire('manual'), false);
         $this->assertNull($mail->getHeader('Bcc'));
         $this->assertSame('service@mailmm.test', $mail->getHeader('From')->getEmail());
         $this->assertNull($mail->getHeader('Reply-To'));
@@ -281,7 +301,7 @@ class ForwardingDeliveryTest extends TestCase
         $raw = "Authentication-Results: mx.mailmm.test; dkim=pass header.d=sender.test\r\n".self::RAW;
         Storage::disk('local')->put('test.eml', $raw);
         $this->message->update(['raw_sha256' => hash('sha256', $raw), 'raw_size' => strlen($raw), 'forwarding_context' => null]);
-        $wire = $this->manualWire();
+        $wire = $this->manualWire('auto');
         preg_match_all('/^Authentication-Results: ([^\r\n]*)/im', $wire, $matches);
         $this->assertSame(['mx.mailmm.test; none'], $matches[1]);
         $this->assertStringNotContainsString('dkim=pass', $wire);
@@ -297,6 +317,15 @@ class ForwardingDeliveryTest extends TestCase
         ];
     }
 
+    public function test_a_preserved_from_matching_the_service_address_uses_the_originals_relay(): void
+    {
+        $raw = str_replace('shop@sender.test', 'service@mailmm.test', self::RAW);
+        Storage::disk('local')->put('test.eml', $raw);
+        $this->message->update(['raw_sha256' => hash('sha256', $raw), 'raw_size' => strlen($raw), 'forwarding_context' => null]);
+
+        $this->assertStringContainsString("From: Shop <service@mailmm.test>\r\n", $this->manualWire('auto'));
+    }
+
     #[DataProvider('invalidRawAuthors')]
     public function test_manual_preserves_original_content_when_the_sender_header_is_unusable(string $authorHeaders): void
     {
@@ -308,7 +337,7 @@ class ForwardingDeliveryTest extends TestCase
             ."Content-Transfer-Encoding: base64\r\n\r\nAP8=\r\n--receipt--\r\n";
         Storage::disk('local')->put('test.eml', $raw);
         $this->message->update(['raw_sha256' => hash('sha256', $raw), 'raw_size' => strlen($raw)]);
-        $wire = $this->manualWire();
+        $wire = $this->manualWire('manual');
         $mail = (new MailMimeParser)->parse($wire, false);
         $this->assertSame('service@mailmm.test', $mail->getHeader('From')->getEmail());
         $this->assertSame('Исходный отправитель неизвестен', $mail->getHeader('From')->getPersonName());

@@ -46,15 +46,14 @@ final class ForwardingRules
         return $query->first() ?? new MailboxForwardingRule(['email_id' => $box->id, 'status' => 'disabled', 'version' => 0]);
     }
 
-    public static function register(User $actor, string $destination, string $password): MailboxForwardingRule
+    public static function register(User $actor, string $destination, string $password, int $version): MailboxForwardingRule
     {
-        return DB::transaction(function () use ($actor, $destination, $password) {
-            $email = self::ownerMailbox($actor);
+        return DB::transaction(function () use ($actor, $destination, $password, $version) {
+            $rule = self::current($actor, $version, pending: false);
             if (! Hash::check($password, $actor->getAuthPassword())) {
                 throw ValidationException::withMessages(['current_password' => 'Текущий пароль указан неверно.']);
             }
             self::assertExternal($destination);
-            $rule = self::rule($email, lock: true);
             $sendingEnabled = ForwardingRequests::automaticSince() !== null;
             if ($sendingEnabled && $rule->status === 'pending' && $rule->destination === $destination && $rule->resend_at?->isFuture()) {
                 ForwardingRequests::rejectQuota($rule->resend_at->timestamp - now()->timestamp);
@@ -81,7 +80,7 @@ final class ForwardingRules
         }
         $code = sprintf('%06d', random_int(0, 999999));
         $rule->fill(['code_hash' => ForwardingRequests::codeHash($rule, $code), 'code_attempts' => 0,
-            'code_expires_at' => now()->addMinutes(10), 'resend_at' => now()->addMinute()])->save();
+            'code_expires_at' => now()->addMinutes(MailboxForwardingRule::CODE_LIFETIME_MINUTES), 'resend_at' => now()->addMinute()])->save();
         Queue::connection('forwarding')->pushOn('forwarding', new SendForwardingVerification($rule->id, $rule->version, $code));
 
         return $rule;
@@ -90,7 +89,7 @@ final class ForwardingRules
     private static function current(User $actor, int $version, bool $pending = true): MailboxForwardingRule
     {
         $rule = self::rule(self::ownerMailbox($actor), lock: true);
-        if (! $rule->exists || $rule->version !== $version || ($pending && $rule->status !== 'pending')) {
+        if ($rule->version !== $version || ($pending && $rule->status !== 'pending')) {
             throw ValidationException::withMessages(['version' => 'Настройка пересылки изменилась. Обновите страницу.']);
         }
 
@@ -113,6 +112,7 @@ final class ForwardingRules
                 ForwardingRequests::rejectQuota($rule->resend_at->timestamp - now()->timestamp);
             }
 
+            $rule->version++;
             return self::issue($rule);
         }, attempts: 3);
     }
@@ -122,7 +122,7 @@ final class ForwardingRules
         $result = DB::transaction(function () use ($actor, $version, $code) {
             $rule = self::current($actor, $version);
             self::assertExternal($rule->destination);
-            if ($rule->code_hash === null || ! $rule->code_expires_at?->isFuture() || $rule->code_attempts >= 5) {
+            if ($rule->code_hash === null || ! $rule->canAttemptCode()) {
                 return null;
             }
             if (! hash_equals($rule->code_hash, ForwardingRequests::codeHash($rule, $code))) {
@@ -130,7 +130,7 @@ final class ForwardingRules
 
                 return null;
             }
-            $rule->update(['status' => 'active', 'activated_at' => now(), 'code_hash' => null, 'code_expires_at' => null,
+            $rule->update(['status' => 'active', 'version' => $rule->version + 1, 'activated_at' => now(), 'code_hash' => null, 'code_expires_at' => null,
                 'resend_at' => null, 'code_attempts' => 0, 'last_error_code' => null]);
 
             return $rule;

@@ -6,6 +6,7 @@ use App\Http\Middleware\LimitRepeatedAction;
 use App\Models\Email;
 use App\Models\Message;
 use App\Models\User;
+use App\Services\PanelArchivePage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -126,6 +127,129 @@ class PanelSearchTest extends TestCase
         $this->travel(1)->second();
         $this->getJson($next)->assertJsonPath('messages.current_page', 1)->assertJsonPath('messages.total', 25)
             ->assertJsonPath('q', 'receipt')->assertJsonCount(25, 'messages.data');
+    }
+
+    public function test_first_pages_reuse_exact_search_totals_across_unrelated_deliveries(): void
+    {
+        $admin = User::factory()->create(['is_admin' => true]);
+        for ($i = 0; $i < 51; $i++) {
+            $this->letter(['subject' => 'Receipt']);
+        }
+        foreach ([[$this->owner, '/admin?q=receipt'], [$admin, '/admin/archive?search=receipt']] as [$user, $url]) {
+            $this->actingAs($user)->getJson($url)->assertJsonPath('messages.total', 51);
+            $this->letter(['subject' => 'Newsletter']);
+            DB::enableQueryLog();
+            try {
+                $this->getJson($url)->assertOk()->assertJsonCount(25, 'messages.data')->assertJsonPath('messages.total', 51);
+                foreach (DB::getQueryLog() as $query) {
+                    $this->assertDoesNotMatchRegularExpression('/\bcount\s*\(/i', $query['query']);
+                }
+            } finally {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+            }
+        }
+        $this->letter(['subject' => 'Receipt']);
+        DB::enableQueryLog();
+        try {
+            $this->getJson('/admin/archive?search=receipt')->assertJsonPath('messages.total', 52);
+            $this->actingAs($this->owner)->getJson('/admin?q=receipt')->assertJsonPath('messages.total', 52);
+            foreach (DB::getQueryLog() as $query) {
+                // PostgreSQL sees this test's own uncommitted delivery. The two-connection archive test covers committed writers.
+                if (DB::getDriverName() !== 'pgsql' && preg_match('/\bcount\s*\(/i', $query['query'])) {
+                    $this->assertStringContainsString('archive_publication', $query['query']);
+                }
+            }
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+    }
+
+    public function test_small_first_page_reads_matches_once_and_derives_exact_expiry(): void
+    {
+        $oldest = $this->letter(['subject' => 'Receipt', 'received_at' => now()->subDays(2)]);
+        $this->letter(['subject' => 'Receipt']);
+        DB::enableQueryLog();
+        try {
+            $this->getJson('/admin?q=receipt')->assertOk()->assertJsonPath('messages.total', 2)
+                ->assertJsonPath('nextExpiryAt', Message::expiresAt($oldest->received_at)->toISOString());
+            foreach (DB::getQueryLog() as $query) {
+                $this->assertDoesNotMatchRegularExpression('/\bcount\s*\(/i', $query['query']);
+            }
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+    }
+
+    public function test_edit_or_delete_outside_the_cursor_window_refreshes_the_archive_total(): void
+    {
+        $oldest = $this->letter(['subject' => 'Receipt', 'received_at' => now()->subDays(3)]);
+        $secondOldest = $this->letter(['subject' => 'Receipt', 'received_at' => now()->subDays(2)]);
+        for ($i = 0; $i < 51; $i++) {
+            $this->letter(['subject' => 'Receipt']);
+        }
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $next = $this->getJson('/admin/archive?search=receipt')->assertJsonPath('messages.total', 53)->json('messages.next_page_url');
+        $oldest->update(['subject' => 'Newsletter']);
+        $this->getJson($next)->assertJsonPath('messages.total', 52)->assertJsonCount(25, 'messages.data')
+            ->assertJsonPath('nextExpiryAt', Message::expiresAt($secondOldest->received_at)->toISOString());
+        $secondOldest->delete();
+        $this->getJson($next)->assertJsonPath('messages.total', 51)->assertJsonCount(25, 'messages.data');
+    }
+
+    public function test_an_unfiltered_cursor_restarts_after_the_owner_replaces_the_mailbox(): void
+    {
+        for ($i = 0; $i < 26; $i++) {
+            $this->letter(['subject' => 'Old mailbox']);
+        }
+        $next = $this->getJson('/admin')->assertJsonPath('messages.total', 26)->json('messages.next_page_url');
+        $this->box->update(['owner_user_id' => null]);
+        $box = $this->owner->mailbox()->create(['email' => 'replacement@example.org']);
+        $new = $this->letter(['subject' => 'Replacement mailbox'], $box);
+        $this->getJson($next)->assertJsonPath('messages.total', 1)->assertJsonPath('messages.current_page', 1)
+            ->assertJsonPath('messages.data.0.id', $new->id);
+    }
+
+    public function test_archive_pages_remain_readable_if_the_summary_cache_is_unavailable(): void
+    {
+        for ($i = 0; $i < 26; $i++) {
+            $this->letter(['subject' => 'Receipt']);
+        }
+        config(['database.connections.unavailable_cache' => DB::connection()->getConfig(), 'cache.default' => 'unavailable',
+            'cache.stores.unavailable' => ['driver' => 'database', 'connection' => 'unavailable_cache', 'table' => 'unavailable_archive_cache']]);
+        $first = PanelArchivePage::for($this->owner, '', 1, null, search: 'Receipt');
+        self::assertSame(26, $first['messages']['total']);
+        parse_str(parse_url($first['messages']['next_page_url'], PHP_URL_QUERY), $link);
+        $second = PanelArchivePage::for($this->owner, '', 2, $link['cursor'], search: 'Receipt');
+        self::assertCount(1, $second['messages']['data']);
+        self::assertSame(26, $second['messages']['total']);
+    }
+
+    public function test_pruning_previously_expired_mail_keeps_the_current_archive_total(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $this->letter(['received_at' => now()->subDays(Message::RETENTION_DAYS)->subSecond()]);
+        Message::create(['from' => 'guest@example.test', 'recipient' => 'guest@example.org',
+            'received_at' => now()->subDays(Message::RETENTION_DAYS)]);
+        for ($i = 0; $i < 26; $i++) {
+            $this->letter(['subject' => 'Receipt']);
+        }
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $this->getJson('/admin/archive')->assertJsonPath('messages.total', 26);
+        $this->artisan('mail:prune')->assertSuccessful();
+        self::assertSame(26, Message::count());
+        DB::enableQueryLog();
+        try {
+            $this->getJson('/admin/archive')->assertJsonPath('messages.total', 26);
+            foreach (DB::getQueryLog() as $query) {
+                $this->assertDoesNotMatchRegularExpression('/\bcount\s*\(/i', $query['query']);
+            }
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
     }
 
     public function test_pending_delivery_does_not_change_an_existing_search_snapshot(): void
@@ -271,5 +395,32 @@ class PanelSearchTest extends TestCase
         $this->letter(['recipient' => 'отчёты@example.org']);
         $this->actingAs(User::factory()->create(['is_admin' => true]));
         $this->getJson('/admin/archive?search='.rawurlencode('ОТЧЁ'))->assertOk()->assertJsonPath('messages.total', 2);
+    }
+
+    public function test_cold_postgres_admin_search_reads_its_prefix_matches_once_for_rows_and_totals(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Exercises the PostgreSQL archive prefix query.');
+        }
+        $this->travelTo(now()->startOfSecond());
+        $oldest = $this->letter(['subject' => 'Receipt Rarefind', 'received_at' => now()->subDay()]);
+        for ($i = 0; $i < 25; $i++) {
+            $this->letter(['subject' => 'Receipt']);
+        }
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        foreach (['absent' => 0, 'rarefind' => 1, 'receipt' => 26] as $search => $total) {
+            DB::enableQueryLog();
+            try {
+                $response = $this->getJson("/admin/archive?search=$search")->assertOk()
+                    ->assertJsonPath('messages.total', $total)->assertJsonCount(min(25, $total), 'messages.data')
+                    ->assertJsonPath('nextExpiryAt', $total ? Message::expiresAt($oldest->received_at)->toISOString() : null);
+                $filtered = collect(DB::getQueryLog())->filter(fn ($query) => str_contains($query['query'], 'archive_word_prefixes'));
+                self::assertCount(1, $filtered);
+            } finally {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+            }
+        }
+        $this->getJson($response->json('messages.next_page_url'))->assertJsonPath('messages.data.0.id', $oldest->id);
     }
 }

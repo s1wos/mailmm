@@ -23,6 +23,8 @@ case " $* " in
         [ "${NGINX_TEST:-ok}" = ok ] ;;
     *' exec -T nginx nginx -s reload ')
         [ "${NGINX_RELOAD:-ok}" = ok ] ;;
+    *' exec -T smtp postfix reload ')
+        [ "${INBOUND_RELOAD:-ok}" = ok ] ;;
     ' ps '* )
         if [ "$OUTBOUND_STATE" = running ]; then
             echo outbound-id
@@ -64,6 +66,26 @@ ISSUE_CERT=no OUTBOUND_STATE=running OUTBOUND_RELOAD=ok sh "$root/ops/systemd/ma
 test -z "$(find "$scratch" -name '*.pending' -print)"
 test "$(grep -c 'exec -T smtp postfix reload' "$scratch/calls")" -eq 1
 test "$(grep -c '^exec outbound-id postfix reload$' "$scratch/calls")" -eq 2
+
+: > "$scratch/calls"
+if ISSUE_CERT=yes INBOUND_RELOAD=fail OUTBOUND_STATE=running OUTBOUND_RELOAD=ok sh "$root/ops/systemd/mailmm-cert-renew"; then
+    exit 1
+fi
+test -f "$scratch/inbound.pending"
+test ! -f "$scratch/nginx.pending"
+test ! -f "$scratch/outbound.pending"
+test "$(nginx_calls)" = "-t
+-s reload"
+test "$(grep -c '^exec outbound-id postfix reload$' "$scratch/calls")" -eq 1
+
+: > "$scratch/calls"
+ISSUE_CERT=no OUTBOUND_STATE=running OUTBOUND_RELOAD=ok sh "$root/ops/systemd/mailmm-cert-renew"
+test -z "$(find "$scratch" -name '*.pending' -print)"
+test "$(grep -c 'exec -T smtp postfix reload' "$scratch/calls")" -eq 1
+test -z "$(nginx_calls)"
+if grep -q '^exec outbound-id postfix reload$' "$scratch/calls"; then
+    exit 1
+fi
 
 touch "$scratch/nginx.pending"
 : > "$scratch/calls"

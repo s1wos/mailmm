@@ -51,6 +51,7 @@ interface OwnerFolder {
 
 export interface ArchivePage extends OwnerFolder {
     screen: 'archive'
+    revision?: number
     serverTime: string
     nextExpiryAt: string | null
     user: PanelUser
@@ -82,6 +83,7 @@ export interface MailForward {
     destination: string
     error_code: string | null
     created_at: string
+    updated_at: string
 }
 
 export interface MessagePage extends OwnerFolder {

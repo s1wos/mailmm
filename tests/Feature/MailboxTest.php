@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\EmailGeneratorService;
 use App\Services\MailboxSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -389,7 +390,15 @@ class MailboxTest extends TestCase
         }
         $foreign = $other->messages()->create([...$fields, 'recipient' => $other->email, 'subject' => 'Other']);
         $this->withSession(['email_id' => $email->id]);
+        DB::enableQueryLog();
         $page = $this->getJson('/api/messages')->assertOk()->assertHeader('X-Mailbox-Id', (string) $email->id)->assertJsonCount(30, 'data');
+        $headerQueries = collect(DB::getQueryLog())->pluck('query')->filter(
+            fn (string $sql) => str_contains($sql, 'has_attachments') && str_contains($sql, 'from "messages"'),
+        );
+        DB::disableQueryLog();
+        self::assertCount(1, $headerQueries);
+        $projection = strstr($headerQueries->first(), ' from ', true);
+        self::assertDoesNotMatchRegularExpression('/\*|\bbody_(?:text|html)\b/i', $projection);
         $expected = array_reverse($ids);
         $this->assertSame(array_slice($expected, 0, 30), array_column($page->json('data'), 'id'));
         $this->assertEqualsCanonicalizing(['id', 'from', 'subject', 'received_at', 'expires_at', 'has_attachments'], array_keys($page->json('data.0')));

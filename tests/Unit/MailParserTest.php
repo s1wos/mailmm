@@ -144,7 +144,9 @@ MAIL;
             ."--outer\r\nContent-Type: text/html\r\nContent-Disposition: attachment\r\n\r\nAttached HTML\r\n"
             ."--outer\r\nContent-Type: text/plain\r\n\r\nLast remark\r\n--outer--\r\n";
 
-        $preview = (new MailParserService)->htmlPreview($raw);
+        $parser = new MailParserService;
+        self::assertTrue($parser->parse($raw)->mayHavePreview);
+        $preview = $parser->htmlPreview($raw);
         self::assertIsString($preview);
         self::assertMatchesRegularExpression('~First &lt;note&gt;.*Page one.*Page two.*Last remark~s', $preview);
         self::assertSame(1, substr_count($preview, 'data:image/gif;base64,'.$image));
@@ -261,10 +263,12 @@ MAIL;
         $headers = "MIME-Version: 1.0\r\nContent-Type: image/gif; name=receipt.gif\r\nContent-Transfer-Encoding: base64\r\n";
         $parser = new MailParserService;
         $preview = $parser->htmlPreview($headers."\r\n".$gif);
+        self::assertTrue($parser->parse($headers."\r\n".$gif)->mayHavePreview);
         self::assertIsString($preview);
         self::assertStringContainsString('src="data:image/gif;base64,'.$gif.'"', $preview);
         self::assertNull($parser->htmlPreview($headers."\r\n".base64_encode('broken image')));
         self::assertNull($parser->htmlPreview($headers."Content-Disposition: attachment; filename=receipt.gif\r\n\r\n".$gif));
+        self::assertFalse($parser->parse($headers."Content-Disposition: attachment; filename=receipt.gif\r\n\r\n".$gif)->mayHavePreview);
     }
 
     public function test_mixed_mail_displays_its_inline_picture_between_text_sections_and_keeps_attached_images_separate(): void
@@ -281,7 +285,9 @@ MAIL;
         self::assertIsString($preview);
         self::assertMatchesRegularExpression('~Your receipt.*<img.*Thank you~s', $preview);
         self::assertSame(1, substr_count($preview, 'data:image/gif;base64,'.$gif));
-        self::assertContains('receipt-copy.gif', array_column($parser->parse($raw)->attachments, 'filename'));
+        $mail = $parser->parse($raw);
+        self::assertTrue($mail->mayHavePreview);
+        self::assertContains('receipt-copy.gif', array_column($mail->attachments, 'filename'));
     }
 
     public function test_signed_image_only_body_keeps_its_link_and_unnamed_inline_image(): void

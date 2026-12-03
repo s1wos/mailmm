@@ -78,15 +78,15 @@ final class ForwardingRequests
     }
 
     // Called under the locked message in the transaction that publishes its original.
-    public static function automatic(Message $message, ?string $skipReason = null): bool
+    public static function automatic(Message $message, ?string $skipReason = null, ?Email $lockedMailbox = null): bool
     {
         $since = self::automaticSince();
         if ($since === null || $message->is_pending || ! $message->hasOriginal() || ! $message->email_id ||
             $message->received_at->lt($since) || Message::expiresAt($message->received_at)->isPast()) {
             return false;
         }
-        $email = Email::activePermanent()->whereKey($message->email_id)->lockForUpdate()->first();
-        if (! $email) {
+        $email = $lockedMailbox ?? Email::activePermanent()->whereKey($message->email_id)->lockForUpdate()->first();
+        if (! $email || $email->id !== $message->email_id) {
             return false;
         }
         $rule = MailboxForwardingRule::where('email_id', $email->id)->lockForUpdate()->first();
@@ -112,18 +112,17 @@ final class ForwardingRequests
             'error_code' => $skipReason, 'next_attempt_at' => $delayed ? $when : null]);
         if ($skipReason !== null) {
             $operation->logOutcome();
+            $rule->update(['last_error_code' => $skipReason]);
+
+            return true;
         }
-        if ($skipReason !== null || $delayed) {
-            $rule->update(['last_error_code' => $skipReason ?? 'quota_deferred']);
-        }
-        if ($skipReason === null) {
-            $queue = Queue::connection('forwarding');
-            $job = new SendMailForward($operation->id);
-            if ($delayed) {
-                $queue->laterOn('forwarding', $when, $job);
-            } else {
-                $queue->pushOn('forwarding', $job);
-            }
+
+        $job = new SendMailForward($operation->id);
+        if ($delayed) {
+            $rule->update(['last_error_code' => 'quota_deferred']);
+            Queue::connection('forwarding')->laterOn('forwarding', $when, $job);
+        } else {
+            Queue::connection('forwarding')->pushOn('forwarding', $job);
         }
 
         return true;

@@ -6,12 +6,15 @@ use App\Http\Requests\BrowserCookies;
 use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Broadcast;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
 use Pusher\PusherException;
 
 class SitePresence
 {
     private const CHANNEL_PREFIX = 'site-visitor.';
+
+    private const COUNT_KEY = 'site-presence:active-users';
 
     public const PRIVATE_PREFIX = 'private-'.self::CHANNEL_PREFIX;
 
@@ -47,6 +50,18 @@ class SitePresence
         if (empty($config['key']) || empty($config['secret']) || empty($config['app_id'])) {
             return null;
         }
+        // The dashboard and its poll share a sample. Fetch it after the session lock is released.
+        defer(static function () use ($config): void {
+            if (Cache::add(self::COUNT_KEY.':poll', true, 3)) {
+                Cache::put(self::COUNT_KEY, self::countChannels($config), 20);
+            }
+        }, self::COUNT_KEY);
+
+        return Cache::get(self::COUNT_KEY);
+    }
+
+    private static function countChannels(array $config): ?int
+    {
         $config['options']['timeout'] = 2;
         $config['client_options']['connect_timeout'] = 1;
         try {

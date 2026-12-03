@@ -1,8 +1,9 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { createHash, randomBytes, verify } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { expect, test } from '@playwright/test'
+import nodemailer from 'nodemailer'
 
 function fields(header) {
     return header.split(/\r\n(?![ \t])/)
@@ -96,7 +97,15 @@ test('the deployed relay signs copies and wakes up for immediate and delayed for
         compose(['up', '-d', 'app', 'outbound', 'forward-signer', 'relay-sink'], { stdio: 'inherit' })
         await expect.poll(() => listening('outbound', '127.0.0.1', 11332), { timeout: 35_000 }).toBe(true)
         sql('create extension pg_stat_statements')
-        queue()
+        const authorKeys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+        const original = await nodemailer.createTransport({
+            streamTransport: true, buffer: true, newline: 'windows',
+            dkim: { domainName: 'sender.test', keySelector: 'author', privateKey: authorKeys.privateKey.export({ type: 'pkcs8', format: 'pem' }) },
+        }).sendMail({
+            from: 'Author <author@sender.test>', to: 'owner@relay.test', subject: 'Original relay test',
+            date: new Date('2026-11-25T10:00:00Z'), messageId: '<original@sender.test>', text: 'Original body.',
+        })
+        queue('startup', { input: original.message })
         compose(['up', '-d', 'forward-worker'], { stdio: 'inherit' })
         await expect.poll(() => listening('forward-worker', 'mx.relay.test', 2465), { timeout: 25_000 }).toBe(true)
         await expect.poll(() => captures().map(mail => mail.recipients).sort(), { timeout: 35_000 })
@@ -122,8 +131,13 @@ test('the deployed relay signs copies and wakes up for immediate and delayed for
             } else {
                 expect(headerValue(singleHeader('from'))).toBe('Author <author@sender.test>')
                 expect(body).toBe('Original body.\r\n')
+                const authorSignature = singleHeader('dkim-signature')
+                const authorTags = tagValues(authorSignature)
+                expect(authorTags).toMatchObject({ d: 'sender.test', s: 'author' })
+                expect(authorTags.h.toLowerCase().split(':')).toContain('from')
+                verifyMessageSignature(headers, body, authorSignature, authorKeys.publicKey)
                 const results = singleHeader('arc-authentication-results')
-                expect(headerValue(results)).toMatch(/i=1;\s*mx\.relay\.test;\s*dkim=none/)
+                expect(headerValue(results)).toMatch(/i=1;\s*mx\.relay\.test;\s*dkim=pass/)
                 const signature = singleHeader('arc-message-signature')
                 expect(tagValues(signature)).toMatchObject({ i: '1', d: 'relay.test', s: 'mmarc1' })
                 verifyMessageSignature(headers, body, signature, keys[1])
@@ -220,6 +234,30 @@ test('the deployed relay signs copies and wakes up for immediate and delayed for
                 expect(sql(`select attempts from mail_forwards where id = '${id}'`)).toBe('1')
             })
         }
+
+        await test.step('a stored original without an author leaves with a service From signed by DKIM', async () => {
+            const before = captures().length
+            const id = queue('missing-author')
+            await expect.poll(() => captures().length, { timeout: 15_000 }).toBe(before + 1)
+            const capture = captures()[before]
+            expect(capture.recipients).toEqual(['original@reader.test'])
+            const wire = Buffer.from(capture.raw, 'base64').toString('utf8')
+            const boundary = wire.indexOf('\r\n\r\n')
+            const headers = fields(wire.slice(0, boundary))
+            const body = wire.slice(boundary + 4)
+            const from = headers.filter(field => headerName(field) === 'from')
+            expect(from).toHaveLength(1)
+            expect(headerValue(from[0])).toMatch(/<forwarding@relay\.test>$/)
+            expect(body).toBe('Original body without an author.\r\n')
+            const signatures = headers.filter(field => headerName(field) === 'dkim-signature')
+            expect(signatures).toHaveLength(1)
+            const tags = tagValues(signatures[0])
+            expect(tags).toMatchObject({ d: 'relay.test', s: 'mmfwd1' })
+            expect(tags.h.toLowerCase().split(':')).toContain('from')
+            verifyMessageSignature(headers, body, signatures[0], keys[0])
+            expect(headers.some(field => headerName(field) === 'arc-seal')).toBe(false)
+            await expect.poll(() => sql(`select status from mail_forwards where id = '${id}'`)).toBe('accepted')
+        })
 
         await test.step('restart signals before LISTEN and buffered on the listener both stop the worker', async () => {
             compose(['stop', 'forward-worker'])

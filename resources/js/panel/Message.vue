@@ -9,7 +9,7 @@ import { useActionGuard } from '../useActionGuard'
 import PlainMailBody from '../components/PlainMailBody.vue'
 import HtmlMailBody from '../components/HtmlMailBody.vue'
 
-const props = defineProps<{ page: MessagePage, refreshFolder?: () => Promise<boolean> }>()
+const props = defineProps<{ page: MessagePage, refreshFolder?: () => Promise<boolean>, readStartedAt: number }>()
 const actions = useActionGuard(() => props.page.user.is_admin)
 const router = useRouter()
 
@@ -55,6 +55,6 @@ function returnToList(event: MouseEvent) {
         </template>
         <MessageForwarding v-if="page.letter.forwarding" :key="page.user.id + '-' + page.letter.id"
             :user-id="page.user.id" :message-id="page.letter.id" :availability="page.letter.forwarding"
-            :initial-forwards="page.forwards" />
+            :initial-forwards="page.forwards" :read-started-at="readStartedAt" />
     </article>
 </template>

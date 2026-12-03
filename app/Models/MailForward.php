@@ -32,7 +32,7 @@ class MailForward extends Model
 
     public function panelData(): array
     {
-        return $this->only(['id', 'mode', 'status', 'destination', 'request_id', 'error_code', 'created_at']);
+        return $this->only(['id', 'mode', 'status', 'destination', 'request_id', 'error_code', 'created_at', 'updated_at']);
     }
 
     public function logOutcome(): void

@@ -62,6 +62,8 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
 
     const { html, unmount, state } = mountSsrComponent<{
         archiveSearch: { edit: (text: string) => void, submit: () => void }
+        invalidateOnSubmit: (event: SubmitEvent) => void
+        refreshList: () => Promise<void>
     }>(PanelPage, {}, createPinia(), router, ...plugins)
     t.after(() => {
         unmount()
@@ -75,7 +77,8 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
         requests.splice(index, 1)[0].respond(Response.json(page, { status }))
         await flush()
     }
-    return { router, html, respond, requests, search: state.archiveSearch, dispatch: (event: Event) => events.dispatchEvent(event) }
+    return { router, html, respond, requests, search: state.archiveSearch, dispatch: (event: Event) => events.dispatchEvent(event),
+        submitForm: () => state.invalidateOnSubmit({ target: { method: 'post' } } as unknown as SubmitEvent), refreshList: state.refreshList }
 }
 
 test('admin archive debounces code points, trims the query, and drops old paging after an exact recipient edit', async t => {
@@ -283,69 +286,169 @@ test('returning to the original search hides its old empty state until the new r
     assert.match(await panel.html(), /Писем по этому запросу нет/)
 })
 
-async function openSubscribedPanel(t: TestContext, path: string, initial: object) {
+async function openRealtimePanel(t: TestContext, path = '/admin') {
     const { realtimeKey } = await loadModule('/resources/js/bootstrap.ts')
-    let ready!: () => void
-    let delivery!: (data: { id: number }) => void
+    type Grant = { serverTime: string, grantExpiresAt: string }
+    let ready!: (grant?: Grant) => void
+    let connectionChanged!: (status: string) => void
+    const listeners = new Map<string, (data: object) => void>()
     const channel = {
-        subscribed(callback: () => void) { ready = callback; return this },
-        error() { return this },
-        listen(name: string, callback: typeof delivery) {
-            if (name === '.message.received') delivery = callback
+        on(name: string, callback: typeof ready) {
+            assert.equal(name, 'pusher:subscription_succeeded')
+            ready = callback
             return this
         },
+        error() { return this },
+        listen(name: string, callback: (data: object) => void) { listeners.set(name, callback); return this },
     }
-    const echo = { private: () => channel, leave() {}, connector: { onConnectionChange: () => () => {} } }
+    const connector = { onConnectionChange(callback: typeof connectionChanged) { connectionChanged = callback; return () => {} } }
+    const echo = { private: t.mock.fn(() => channel), leave: t.mock.fn(), connector }
     const panel = await openPanel(t, path, app => { app.provide(realtimeKey, { echo }) })
-    await panel.respond(path, initial)
-    ready()
-    await panel.respond(path, initial)
-    return { ...panel, deliver: (id: number) => delivery({ id }) }
+    return { ...panel, ready: (grant?: Grant) => ready(grant), disconnect: () => connectionChanged('disconnected'), listeners, echo }
 }
 
-const inboxPage = { ...archive(owner), mailbox_id: 8, can_manage_trash: true, folder: 'inbox', serverTime: beforeExpiry, nextExpiryAt: null }
+test('the owner inbox renews an expired grant on a connected socket and recovers mail from the gap', async t => {
+    const panel = await openRealtimePanel(t)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const state = { mailbox_id: 8, can_manage_trash: true, reset_revision: 2, revision: 7 }
+    const inbox = { ...archive(owner), ...state, folder: 'inbox', serverTime: beforeExpiry, nextExpiryAt: null }
+    await panel.respond('/admin', inbox)
+    panel.ready({ serverTime: beforeExpiry, grantExpiresAt: expiry })
+    await panel.respond('/admin/session?folder=1', { user: owner, ...state })
+    t.mock.timers.tick(59_999)
+    assert.equal(panel.echo.private.mock.callCount(), 1)
+    t.mock.timers.tick(2)
+    assert.equal(panel.echo.leave.mock.callCount(), 1)
+    assert.equal(panel.echo.private.mock.callCount(), 2)
+    panel.ready({ serverTime: expiry, grantExpiresAt: later })
+    await panel.respond('/admin/session?folder=1', { user: owner, ...state, revision: 8 })
+    await panel.respond('/admin', { ...inbox, revision: 8, messages: { ...emptyList, total: 1, data: pageOfLetters(1, later) } })
+    assert.match(await panel.html(), /Letter 26/)
+    panel.disconnect()
+    t.mock.timers.tick(240_001)
+    assert.equal(panel.echo.private.mock.callCount(), 2)
+})
+
+for (const reconnect of [false, true]) {
+    test('inbox deliveries are recovered on ' + (reconnect ? 'socket-only reconnect' : 'the initial subscription'), async t => {
+        const panel = await openRealtimePanel(t)
+        const state = { mailbox_id: 8, can_manage_trash: true, reset_revision: 2, revision: 7 }
+        const inbox = { ...archive(owner), ...state, folder: 'inbox', serverTime: beforeExpiry, nextExpiryAt: null }
+        await panel.respond('/admin', inbox)
+        if (reconnect) {
+            panel.ready()
+            await panel.respond('/admin/session?folder=1', { user: owner, ...state })
+            assert.deepEqual(panel.requests, [])
+            panel.disconnect()
+        }
+        panel.ready()
+        await panel.respond('/admin/session?folder=1', { user: owner, ...state, revision: 8 })
+        await panel.respond('/admin', { ...inbox, revision: 8, messages: { ...emptyList, total: 1, data: pageOfLetters(1, later) } })
+        assert.match(await panel.html(), /class="count">1</)
+        assert.match(await panel.html(), /Letter 26/)
+        panel.disconnect()
+        panel.ready()
+        await panel.respond('/admin/session?folder=1', { user: owner, ...state, revision: 8 })
+        assert.deepEqual(panel.requests, [])
+    })
+}
 
 test('live deliveries refresh the open owner inbox, including one received during the read', async t => {
-    const panel = await openSubscribedPanel(t, '/admin', inboxPage)
-    panel.deliver(25)
-    panel.deliver(26)
-    panel.deliver(27)
+    const panel = await openRealtimePanel(t)
+    const state = { mailbox_id: 8, can_manage_trash: true, reset_revision: 2, revision: 7 }
+    const inbox = { ...archive(owner), ...state, folder: 'inbox', serverTime: beforeExpiry, nextExpiryAt: null }
+    await panel.respond('/admin', inbox)
+    panel.ready()
+    await panel.respond('/admin/session?folder=1', { user: owner, ...state })
+    const delivery = panel.listeners.get('.message.received')!
+    delivery({ id: 25 })
+    delivery({ id: 26 })
+    delivery({ id: 27 })
     assert.deepEqual(panel.requests.map(request => request.path), ['/admin'])
     assert.match(await panel.html(), /class="count">0</)
-    await panel.respond('/admin', { ...inboxPage, messages: { ...emptyList, total: 1, data: pageOfLetters(1, later) } })
-    await panel.respond('/admin', { ...inboxPage, messages: { ...emptyList, total: 2, data: pageOfLetters(2, later) } })
+    await panel.respond('/admin', { ...inbox, revision: 8, messages: { ...emptyList, total: 1, data: pageOfLetters(1, later) } })
+    await panel.respond('/admin', { ...inbox, revision: 9, messages: { ...emptyList, total: 2, data: pageOfLetters(2, later) } })
     assert.match(await panel.html(), /class="count">2</)
     assert.deepEqual(panel.requests, [])
 })
 
 test('a delivery during owner search preserves the visible list and reconciles the arriving page', async t => {
+    const panel = await openRealtimePanel(t)
+    const state = { mailbox_id: 8, can_manage_trash: true, reset_revision: 2, revision: 7 }
+    const inbox = { ...archive(owner), ...state, folder: 'inbox', serverTime: beforeExpiry, nextExpiryAt: null }
     const previous = { ...emptyList, total: 1, data: pageOfLetters(1, later) }
-    const panel = await openSubscribedPanel(t, '/admin', { ...inboxPage, messages: previous })
+    await panel.respond('/admin', { ...inbox, messages: previous })
+    panel.ready()
+    await panel.respond('/admin/session?folder=1', { user: owner, ...state })
     const path = '/admin?q=new'
     await panel.router.push(path)
-    panel.deliver(27)
+    panel.listeners.get('.message.received')!({ id: 27 })
     assert.deepEqual(panel.requests.map(request => request.path), [path])
     assert.match(await panel.html(), /Letter 26/)
-    const search = { ...inboxPage, q: 'new', listQuery: { q: 'new' } }
+    const search = { ...inbox, q: 'new', listQuery: { q: 'new' } }
     await panel.respond(path, search)
-    await panel.respond(path, { ...search, messages: { ...previous, data: [{ ...previous.data[0], id: 27, subject: 'new arrival' }] } })
+    await panel.respond(path, { ...search, revision: 8, messages: { ...previous, data: [{ ...previous.data[0], id: 27, subject: 'new arrival' }] } })
     assert.match(await panel.html(), /new arrival/)
     assert.deepEqual(panel.requests, [])
 })
 
-test('deliveries leave the open trash unchanged', async t => {
-    const panel = await openSubscribedPanel(t, '/admin?folder=trash', { ...inboxPage, folder: 'trash' })
-    panel.deliver(27)
+test('a delivery during disconnect leaves the open trash unchanged', async t => {
+    const path = '/admin?folder=trash'
+    const panel = await openRealtimePanel(t, path)
+    const state = { mailbox_id: 8, can_manage_trash: true, reset_revision: 2, revision: 7 }
+    await panel.respond(path, { ...archive(owner), ...state, folder: 'trash' })
+    panel.ready()
+    await panel.respond('/admin/session?folder=1', { user: owner, ...state })
+    panel.disconnect()
+    panel.ready()
+    await panel.respond('/admin/session?folder=1', { user: owner, ...state, revision: 8 })
+    panel.listeners.get('.message.received')!({ id: 26 })
     assert.deepEqual(panel.requests, [])
 })
 
-test('deliveries leave the open letter unchanged', async t => {
-    const detail = { screen: 'message', user: owner, mailbox_id: 8, can_manage_trash: true,
-        serverTime: beforeExpiry, letter: { ...pageOfLetters(1, later)[0], body_text: 'Current letter', attachments: [] },
-        forwards: [], backUrl: '/admin' }
-    const panel = await openSubscribedPanel(t, '/admin/messages/26', detail)
-    panel.deliver(28)
+test('a subscription spans owner navigation and only newer folder revisions reload the current page', async t => {
+    const panel = await openRealtimePanel(t)
+    const { ready, listeners, echo } = panel
+    const state = { mailbox_id: 8, reset_revision: 4, can_manage_trash: true }
+    const session = (revision: number) => ({ user: owner, ...state, reset_revision: revision })
+    await panel.respond('/admin', { ...archive(owner), ...state })
+    ready()
+    await panel.respond('/admin/session?folder=1', session(4))
     assert.deepEqual(panel.requests, [])
+
+    const path = '/admin/messages/26'
+    const detail = { screen: 'message', user: owner, ...state, serverTime: beforeExpiry,
+        letter: { ...pageOfLetters(1, later)[0], body_text: 'Current letter', attachments: [] }, forwards: [], backUrl: '/admin' }
+    await panel.router.push(path)
+    assert.equal(echo.leave.mock.callCount(), 0)
+    await panel.respond(path, detail)
+    panel.disconnect()
+    ready()
+    await panel.respond('/admin/session?folder=1', { ...session(4), revision: 10 })
+    assert.deepEqual(panel.requests, [])
+
+    await panel.router.push('/admin')
+    listeners.get('.mailbox.folder-changed')!({ reset_revision: 5 })
+    await panel.respond('/admin', { ...archive(owner), ...state })
+    await panel.respond('/admin', { ...archive(owner), ...state, reset_revision: 5 })
+    assert.equal(echo.private.mock.callCount(), 1)
+    assert.deepEqual(panel.requests, [])
+    ready()
+    await panel.respond('/admin/session?folder=1', session(5))
+    assert.deepEqual(panel.requests, [])
+    ready()
+    await panel.respond('/admin/session?folder=1', session(6))
+    await panel.respond('/admin', {}, 503)
+    assert.deepEqual(panel.requests, [])
+    ready()
+    await panel.respond('/admin/session?folder=1', session(6))
+    await panel.respond('/admin', { ...archive(owner), ...state, reset_revision: 6 })
+    listeners.get('.mailbox.folder-changed')!({ reset_revision: 6 })
+    assert.deepEqual(panel.requests, [])
+    listeners.get('.mailbox.access-revoked')!({})
+    await panel.respond('/admin', {}, 401)
+    assert.equal(panel.router.currentRoute.value.path, '/admin/login')
+    assert.equal(echo.leave.mock.callCount(), 1)
 })
 
 test('reconnecting an owner panel re-reads the selected folder and its count', async t => {
@@ -532,6 +635,19 @@ test('a late page response cannot replace the archive after navigation', async t
     const html = await panel.html()
     assert.match(html, /<h1>Архив писем<\/h1>/u)
     assert.ok(!html.includes(credentials.password))
+})
+
+test('an expiry read interrupted by a form submission can be retried on the same page', async t => {
+    const panel = await openPanel(t, '/admin')
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse(beforeExpiry) })
+    const page = { ...firstOfTwoPages(later), user: owner, folder: 'inbox', mailbox_id: 8, can_manage_trash: true }
+    await panel.respond('/admin', page)
+    t.mock.timers.tick(60_000)
+    panel.submitForm()
+    await panel.respond('/admin', page)
+    void panel.refreshList()
+    await panel.respond('/admin', { ...page, serverTime: expiry, nextExpiryAt: later, messages: { ...emptyList, data: pageOfLetters(1, later), total: 1 } })
+    assert.match(await panel.html(), /class="count">1</)
 })
 
 test('expiry of all 26 letters clears the archive count and navigation', async t => {

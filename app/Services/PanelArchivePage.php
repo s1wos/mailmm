@@ -7,21 +7,50 @@ use App\Models\User;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use JsonException;
 
 final class PanelArchivePage
 {
+    public const CACHE_PREFIX = 'panel-archive:';
+
     private const PER_PAGE = 25;
 
     public static function for(User $user, string $recipient, int $legacyPage, ?string $cursor, string $folder = 'inbox', string $search = '', string $archiveSearch = ''): array
     {
+        $saved = [
+            'key' => self::CACHE_PREFIX.'summary:'.hash('sha256', serialize([$user->id, $user->is_admin, $recipient, $folder, $search, $archiveSearch])),
+            'position' => self::decode($cursor),
+            'summary' => null,
+        ];
+        // Read the shared cache before opening the database snapshot. A concurrent request can advance it.
+        if ($cursor === null) {
+            $saved['summary'] = rescue(fn () => Cache::get($saved['key']));
+        } elseif (str_starts_with($saved['position']['stamp'] ?? '', self::CACHE_PREFIX.'snapshot:')) {
+            $saved['position']['marker'] = rescue(fn () => Cache::get($saved['position']['stamp']));
+        }
+        [$response, $cache] = DB::transaction(fn () => self::read($user, $recipient, $legacyPage, $cursor, $folder, $search, $archiveSearch, $saved), 3);
+        if ($cache !== []) {
+            rescue(fn () => Cache::putMany($cache, 300));
+        }
+
+        return $response;
+    }
+
+    private static function read(User $user, string $recipient, int $legacyPage, ?string $cursor, string $folder, string $search, string $archiveSearch, array $saved): array
+    {
+        if (DB::getDriverName() === 'pgsql' && DB::transactionLevel() === 1) {
+            DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
         $filter = $user->is_admin ? Str::lower($recipient) : '';
         $listQuery = $filter === '' ? [] : ['recipient' => $recipient];
         $route = $user->is_admin ? 'panel.archive' : 'panel.index';
         $scope = sprintf("panel-archive/1/%d/%d/%s\n", $user->id, $user->is_admin, hash('sha256', $filter));
-        $query = PanelMessages::archiveCandidates($user, $folder);
+        $state = PanelMessages::folderState($user);
+        $query = PanelMessages::archiveCandidates($user, $folder, $state['mailbox_id'] ?? null);
         if ($filter !== '') {
             $query->where('recipient', $filter);
         } elseif ($user->is_admin && $archiveSearch !== '') {
@@ -29,11 +58,10 @@ final class PanelArchivePage
             $listQuery['search'] = $archiveSearch;
             $scope .= 'prefix/2/'.hash('sha256', $archiveSearch)."\n";
         }
-        $state = PanelMessages::folderState($user);
         $searchEnabled = isset($state['mailbox_id']) && config('mailbox.search_enabled');
         $search = $searchEnabled && $folder === 'inbox' ? trim($search) : '';
         if (! $user->is_admin) {
-            $scope .= $folder.'/'.($state['reset_revision'] ?? 0)."\n";
+            $scope .= $folder.'/'.($state['mailbox_id'] ?? '-').'/'.($state['reset_revision'] ?? 0)."\n";
             if ($folder === 'trash') {
                 $listQuery['folder'] = $folder;
             }
@@ -43,7 +71,7 @@ final class PanelArchivePage
                 $scope .= sprintf("search/2/%d/%s/%s\n", $state['mailbox_id'], config('mailbox.search_cursor_version'), $digest);
             }
         }
-        $position = self::decode($scope, $cursor);
+        $position = ($saved['position']['scope'] ?? null) === $scope ? $saved['position'] : null;
         if ($search !== '' && isset($position['expiry']) && now()->gte($position['expiry'])) {
             $position = null;
         }
@@ -51,31 +79,47 @@ final class PanelArchivePage
         if ($search !== '') {
             PanelMessages::matchingSenderOrSubject($query, $search);
         }
-        $summary = $position ?? self::summary($query, $search !== '');
-        ['total' => $total, 'expiry' => $expiry, 'maxId' => $maxId] = $summary;
-        $query->where('id', '<=', $maxId);
-        $maxRevision = $summary['maxRevision'] ?? null;
+        $maxRevision = $position['maxRevision'] ?? null;
+        if ($position !== null) {
+            $query->where('id', '<=', $position['maxId']);
+        }
         if ($maxRevision !== null) {
             // A pending delivery may be published later with an ID inside this search snapshot.
             $query->where(fn (Builder $visible) => $visible->whereNull('inbox_revision')->orWhere('inbox_revision', '<=', $maxRevision));
         }
         $backward = $position['backward'] ?? false;
-        $offset = $page - 1 > intdiv(PHP_INT_MAX, self::PER_PAGE)
-            ? PHP_INT_MAX : ($page - 1) * self::PER_PAGE;
-        $rows = self::rows($query, $position, $offset, $total);
-        $expected = min(self::PER_PAGE + 1, $backward ? $page * self::PER_PAGE : max(0, $total - $offset));
-        // Publication can change a different page while leaving this window exactly 25 rows long.
-        $mayPublish = $maxRevision === null && ($summary['mayPublish'] ?? true);
-        $expired = $expiry !== null && now()->gte($expiry);
-        if ($position !== null && ($mayPublish || $expired || $rows->count() !== $expected)) {
-            $fresh = self::summary($query, $maxRevision !== null, $maxId);
-            if ($expired || $total !== $fresh['total']) {
-                // The old boundary may now belong to another page. Re-anchor this page and its links.
-                $rows = self::rows($query, null, $offset, $fresh['total']);
-                $backward = false;
+        $cache = [];
+        $first = $position === null && $page === 1;
+        $summary = $position ?? (($saved['summary']['scope'] ?? null) === $scope ? $saved['summary'] : null);
+        $published = $summary ? self::publicationsSince($query, $summary) : null;
+        if ($published === null || $published->exists()) {
+            $countPrefixMatches = $published === null && isset($listQuery['search']) && DB::getDriverName() === 'pgsql';
+            $rows = $first ? self::rows($query, null, 1, countPrefixMatches: $countPrefixMatches) : null;
+            $summary = self::summary($query, $search !== '', $rows, $published, $summary);
+            $marker = self::marker();
+            $stamp = self::CACHE_PREFIX.'snapshot:'.hash('sha256', json_encode($marker, JSON_THROW_ON_ERROR));
+            $summary['stamp'] = $stamp;
+            // A changed row can shift the boundary even when the total stays the same.
+            $backward = false;
+            $rows ??= self::rows($query, null, $page, $summary['total']);
+            if (! $first || $rows->count() > self::PER_PAGE) {
+                $cache[$stamp] = $marker;
             }
-            ['total' => $total, 'expiry' => $expiry, 'mayPublish' => $mayPublish] = $fresh;
+            if ($position === null) {
+                if ($first) {
+                    $summary['firstIds'] = $rows->pluck('id')->all();
+                }
+                $cache[$saved['key']] = $summary + ['scope' => $scope, 'marker' => $marker];
+            }
+        } else {
+            if ($first && isset($summary['firstIds'])) {
+                $query->whereIntegerInRaw('id', $summary['firstIds']);
+            }
+            $rows = self::rows($query, $position, $page, $summary['total']);
         }
+        ['total' => $total, 'expiry' => $expiry, 'stamp' => $stamp] = $summary;
+        $maxId = $position['maxId'] ?? $summary['maxId'];
+        $maxRevision ??= $summary['maxRevision'] ?? null;
         $hasExtra = $rows->count() > self::PER_PAGE;
         $hasNext = $backward ? $page * self::PER_PAGE < $total : $hasExtra;
         $last = max(1, (int) ceil($total / self::PER_PAGE), $rows->isEmpty() ? 1 : $page + (int) $hasNext);
@@ -84,10 +128,10 @@ final class PanelArchivePage
             $rows = $rows->reverse()->values();
         }
 
-        $link = function (Message $row, int $target, bool $backward) use ($route, $listQuery, $scope, $maxId, $maxRevision, $total, $expiry, $mayPublish): string {
+        $link = function (Message $row, int $target, bool $backward) use ($route, $listQuery, $scope, $maxId, $maxRevision, $total, $expiry, $stamp): string {
             // Read the stored timestamp to keep microseconds when comparing the cursor on either database.
             $boundary = [$row->getRawOriginal('received_at'), $row->id];
-            $payload = ['page' => $target] + compact('maxId', 'total', 'expiry', 'boundary', 'backward', 'mayPublish');
+            $payload = ['page' => $target] + compact('maxId', 'total', 'expiry', 'boundary', 'backward', 'stamp');
             if ($maxRevision !== null) {
                 $payload['maxRevision'] = $maxRevision;
             }
@@ -103,7 +147,7 @@ final class PanelArchivePage
             $previous = route($route, $listQuery + ($last > 1 ? ['page' => $last] : []), false);
         }
 
-        return $state + [
+        return [$state + [
             'folder' => $folder,
             'q' => $search,
             'searchEnabled' => $searchEnabled,
@@ -119,67 +163,125 @@ final class PanelArchivePage
             ],
             'listQuery' => (object) ($listQuery + ($page > 1 ? ['page' => $page] : [])
                 + ($position !== null ? ['cursor' => $cursor] : [])),
-        ];
+        ], $cache];
     }
 
-    private static function rows(Builder $query, ?array $position, int $offset, int $total): Collection
+    private static function rows(Builder $query, ?array $position, int $page, ?int $total = null, bool $countPrefixMatches = false): Collection
     {
-        if ($position === null && $offset >= $total) {
+        if ($total !== null && ($total === 0 || $page - 1 > intdiv($total - 1, self::PER_PAGE))) {
             return collect();
         }
-        $window = (clone $query)->where('is_pending', false);
+
+        $window = (clone $query)->select(['id', 'recipient', 'from', 'from_name', 'subject', 'received_at', 'inbox_revision']);
+        if ($countPrefixMatches) {
+            // The exact prefix predicate can be expensive even for the first 26 ordered rows.
+            $window->selectRaw('count(*) over () as match_total, min(received_at) over () as oldest_match, max(id) over () as largest_match_id')
+                ->withCasts(['oldest_match' => 'datetime']);
+        }
         $backward = $position['backward'] ?? false;
         if ($position !== null) {
             $window->whereRowValues(['received_at', 'id'], $backward ? '>' : '<', $position['boundary']);
-        } elseif ($offset > 0) {
-            $window->offset($offset);
+        } elseif ($page > 1) {
+            $window->offset(($page - 1) * self::PER_PAGE);
         }
         // The first page always starts at the newest row.
-        $direction = $backward && $offset > 0 ? 'asc' : 'desc';
+        $direction = $backward && $page > 1 ? 'asc' : 'desc';
 
-        return $window->orderBy('received_at', $direction)->orderBy('id', $direction)
-            ->limit(self::PER_PAGE + 1)->get(['id', 'recipient', 'from', 'from_name', 'subject', 'received_at']);
+        return $window->orderBy('received_at', $direction)->orderBy('id', $direction)->limit(self::PER_PAGE + 1)->get();
     }
 
-    private static function summary(Builder $query, bool $search = false, ?int $maxId = null): array
+    private static function summary(Builder $query, bool $search, ?Collection $rows, ?Builder $published, ?array $previous): array
     {
-        $aggregate = clone $query;
+        $match = $rows?->first();
+        if (isset($match->match_total)) {
+            return [
+                'total' => (int) $match->match_total,
+                'expiry' => Message::expiresAt($match->oldest_match)->toISOString(),
+                'maxId' => (int) $match->largest_match_id,
+            ];
+        }
+        if ($rows !== null && $rows->count() <= self::PER_PAGE) {
+            return [
+                'total' => $rows->count(),
+                'expiry' => $rows->isEmpty() ? null : Message::expiresAt($rows->last()->received_at)->toISOString(),
+                'maxId' => (int) $rows->max('id'),
+            ] + ($search ? ['maxRevision' => (int) $rows->max('inbox_revision')] : []);
+        }
+        $aggregate = (clone ($published ?? $query))->selectRaw('count(*) as total, min(received_at) as received_at, max(id) as max_id');
         if ($search) {
-            $aggregate->where('is_pending', false)->selectRaw('count(*) as total, min(received_at) as received_at,
-                max(id) as max_id, max(inbox_revision) as max_revision');
-        } else {
-            $aggregate->selectRaw('count(*) FILTER (WHERE NOT is_pending) as total,
-                min(received_at) FILTER (WHERE NOT is_pending) as received_at,
-                max(id) FILTER (WHERE NOT is_pending) as max_id,
-                min(id) FILTER (WHERE is_pending) as first_pending');
-            if ($query->getConnection()->getDriverName() === 'pgsql') {
-                // A concurrent insert may already own a lower ID while its row is still invisible.
-                $aggregate->selectRaw('exists (select 1 from pg_snapshot_xip(pg_current_snapshot())) as concurrent_writes');
-            }
+            $aggregate->selectRaw('max(inbox_revision) as max_revision');
         }
         $summary = $aggregate->first();
 
+        // An indexed delta contains only publications since the previous exact aggregate.
+        $base = $published === null ? [] : $previous;
+        $expiry = $summary->received_at ? Message::expiresAt($summary->received_at)->toISOString() : null;
+
         return [
-            'total' => (int) $summary->total,
-            'expiry' => $summary->received_at ? Message::expiresAt($summary->received_at)->toISOString() : null,
-            'maxId' => (int) $summary->max_id,
-            'mayPublish' => ! $search && (($summary->first_pending !== null && $summary->first_pending <= ($maxId ?? $summary->max_id))
-                || ($summary->concurrent_writes ?? false)),
-        ] + ($search ? ['maxRevision' => (int) $summary->max_revision] : []);
+            'total' => ($base['total'] ?? 0) + (int) $summary->total,
+            'expiry' => isset($base['expiry']) ? min($base['expiry'], $expiry) : $expiry,
+            'maxId' => max($base['maxId'] ?? 0, (int) $summary->max_id),
+        ] + ($search ? ['maxRevision' => max($base['maxRevision'] ?? 0, (int) $summary->max_revision)] : []);
     }
 
-    private static function decode(string $scope, ?string $cursor): ?array
+    private static function marker(): array
+    {
+        $state = DB::table('panel_archive_state')->select(['reset_revision', 'publication'])->where('id', 1);
+        if (DB::getDriverName() === 'pgsql') {
+            $state->selectRaw('pg_current_snapshot()::text as snapshot, pg_current_xact_id_if_assigned()::text as writer,
+                (select max(cmin::text::bigint) from messages where archive_publication = pg_current_xact_id_if_assigned()) as command');
+        }
+
+        return (array) $state->first();
+    }
+
+    private static function publicationsSince(Builder $query, array $summary): ?Builder
+    {
+        if (($summary['expiry'] !== null && now()->gte($summary['expiry'])) || ! isset($summary['stamp'])) {
+            return null;
+        }
+        $marker = $summary['marker'] ?? null;
+        if (! $marker || DB::table('panel_archive_state')->where('id', 1)->value('reset_revision') !== $marker['reset_revision']) {
+            return null;
+        }
+        $published = clone $query;
+        if (! isset($marker['snapshot'])) {
+            return $published->where('archive_publication', '>', $marker['publication']);
+        }
+        [, $nextXid, $inFlight] = explode(':', $marker['snapshot']);
+        $writer = $marker['writer'];
+        if ($writer !== null) {
+            // A surrounding write transaction sees its own commands outside MVCC snapshot ordering.
+            if (DB::scalar('select pg_current_xact_id_if_assigned()::text') !== $writer
+                || (clone $published)->where('archive_publication', $writer)
+                    ->whereRaw('cmin::text::bigint > ?', [$marker['command'] ?? -1])->exists()) {
+                return null;
+            }
+            $published->where('archive_publication', '<>', $writer);
+        }
+
+        return $published->where(fn (Builder $xids) => $xids->where('archive_publication', '>=', $nextXid)
+            ->when($inFlight !== '', fn (Builder $q) => $q->orWhereIn('archive_publication', explode(',', $inFlight))));
+    }
+
+    private static function decode(?string $cursor): ?array
     {
         if ($cursor === null) {
             return null;
         }
         try {
             $contents = Crypt::decryptString(strtr($cursor, '-_', '+/'));
-
-            return str_starts_with($contents, $scope)
-                ? json_decode(substr($contents, strlen($scope)), true, flags: JSON_THROW_ON_ERROR) : null;
+            $boundary = strrpos($contents, "\n");
+            if ($boundary !== false) {
+                $payload = json_decode(substr($contents, $boundary + 1), true, flags: JSON_THROW_ON_ERROR);
+                if (is_array($payload)) {
+                    return ['scope' => substr($contents, 0, $boundary + 1)] + $payload;
+                }
+            }
         } catch (DecryptException|JsonException) {
             return null;
         }
+
+        return null;
     }
 }

@@ -373,6 +373,8 @@ test('both readers can switch to the text alternative when the only image is una
 
 test('a guest copies the visible verification code from HTML and sees no button for conflicting MIME alternatives', async ({ page, context, stack }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: stack.url })
+    const pendingImage = Promise.withResolvers()
+    await page.route('**/mail-images/**', route => { pendingImage.resolve(route) })
     await openRealtimeMailbox(page, stack.url)
     const recipient = await page.locator('.address-value').textContent()
     await deliver(stack.smtp, recipient, {
@@ -380,7 +382,8 @@ test('a guest copies the visible verification code from HTML and sees no button 
         html: '<p style="display:none">Код для входа 111111</p>'
             + '<p style="opacity:0">Код для входа 222222</p>'
             + '<p style="height:0;overflow:hidden">Код для входа 333333</p>'
-            + '<p>Код для входа <strong><span>004</span><span>219</span></strong></p>',
+            + '<p style="min-height:320px">Код для входа <strong><span>004</span><span>219</span></strong></p>'
+            + '<p>https://help.example.test/code</p><img src="https://help.example.test/banner.png">',
     })
     await deliver(stack.smtp, recipient, {
         subject: 'Разные варианты письма',
@@ -392,7 +395,18 @@ test('a guest copies the visible verification code from HTML and sees no button 
     await expect(frame.locator('strong')).toHaveText('004219', { timeout: 30_000 })
     await expect(frame.getByText(/111111/)).toBeHidden()
     const copy = page.getByRole('button', { name: /Скопировать код/ })
+    const imageRequest = await pendingImage.promise
+    const frameHeight = () => page.getByTitle('Содержимое письма').evaluate(element => element.clientHeight)
+    await expect.poll(frameHeight).toBeGreaterThan(320)
+    const help = frame.getByRole('link', { name: 'https://help.example.test/code' })
+    await expect(help).toHaveCount(1)
     await expect(copy).toBeVisible()
+    const initialHeight = await frameHeight()
+    const banner = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')
+    banner.writeUInt16LE(120, 8) // Logical screen height of the GIF.
+    await imageRequest.fulfill({ contentType: 'image/gif', body: banner })
+    await expect.poll(frameHeight).toBeGreaterThan(initialHeight + 80)
+    await expect(help).toHaveCount(1)
     await copy.focus()
     await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Tab')
@@ -925,17 +939,22 @@ test('owner search keeps its page across reading and updates counts after trash 
     try {
         await login(owner, stack.url, { email, password })
         await openRealtimeMailbox(owner, stack.url)
-        // The socket subscription rereads the inbox after the panel first renders.
+        const probeStarted = Promise.withResolvers()
         let inboxReads = 0
-        await owner.route(stack.url + '/admin', async route => {
-            if (route.request().resourceType() === 'fetch' && ++inboxReads === 2) await resumeRefresh.promise
-            await route.continue()
+        owner.on('request', request => {
+            if (request.resourceType() === 'fetch' && request.url() === stack.url + '/admin') inboxReads++
         })
+        await owner.route(stack.url + '/admin/session?folder=1', async route => {
+            probeStarted.resolve()
+            await resumeRefresh.promise
+            await route.continue()
+        }, { times: 1 })
         await owner.getByRole('link', { name: 'Поиск по письмам' }).click()
         const input = owner.getByLabel('Тема или отправитель')
         const count = owner.locator('.mail-card .card-heading .count')
         await expect(input).toBeFocused()
-        await expect.poll(() => inboxReads).toBeGreaterThanOrEqual(2)
+        await probeStarted.promise
+        expect(inboxReads).toBe(1)
         await input.fill('  МАГАЗИН  ')
         await input.press('Enter')
         await expect(owner).toHaveURL(url => url.searchParams.get('q') === 'МАГАЗИН')
@@ -975,7 +994,9 @@ test('owner search keeps its page across reading and updates counts after trash 
         await expect(owner).toHaveURL(stack.url + '/admin?folder=trash')
         await expect(owner.getByRole('heading', { name: 'Корзина 0' })).toBeFocused()
         await expect(owner.getByRole('heading', { name: 'Корзина 0' })).toHaveCSS('text-decoration-line', 'underline')
+        const subscriptionReady = owner.waitForResponse(stack.url + '/admin/session?folder=1')
         await owner.goto(resultsUrl)
+        await subscriptionReady
         await expect(count).toHaveText('26')
         await expect(owner.getByText('Страница 1', { exact: true })).toBeVisible()
         await owner.getByRole('link', { name: 'Вперёд' }).click()
@@ -987,9 +1008,20 @@ test('owner search keeps its page across reading and updates counts after trash 
         await owner.getByRole('link', { name: 'Сбросить' }).click()
         await expect(count).toHaveText('56')
 
-        await deliver(stack.smtp, email, { subject: 'Live owner delivery', text: 'Delivered while the inbox is open.' })
-        await expect(count).toHaveText('57', { timeout: 15_000 })
-        await expect(owner.getByRole('link', { name: /Live owner delivery/ })).toBeVisible()
+        const beforeDisconnect = inboxReads
+        stack.stopRealtime()
+        try {
+            stack.seedInbox(email, 1, 'Доставка во время разрыва')
+        } finally {
+            stack.startRealtime()
+        }
+        await expect(count).toHaveText('57', { timeout: 30_000 })
+        await expect(owner.getByRole('link', { name: /Доставка во время разрыва/ })).toBeVisible()
+        expect(inboxReads).toBe(beforeDisconnect + 1)
+
+        await deliver(stack.smtp, email, { subject: 'Письмо в открытые входящие', text: 'Проверка доставки' })
+        await expect(count).toHaveText('58', { timeout: 15_000 })
+        await expect(owner.getByRole('link', { name: /Письмо в открытые входящие/ })).toBeVisible()
     } finally {
         resumeRefresh.resolve()
         await owner.close()

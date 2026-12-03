@@ -12,6 +12,25 @@ class PruneMailboxQuotaTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_expired_content_and_log_positions_are_removed_from_the_content_store_when_the_limiter_is_separate(): void
+    {
+        config(['cache.default' => 'database', 'cache.limiter' => 'array']);
+        $cache = Cache::store('database');
+        $prefixes = ['mail-preview:', 'panel-archive:summary:', 'panel-archive:snapshot:', 'admin-error-log-position:'];
+        foreach ($prefixes as $prefix) {
+            $cache->put($prefix.'expired', 'remove', 1);
+            $cache->put($prefix.'active', 'keep', 60);
+        }
+        $cache->put('other:expired', 'keep', 1);
+        $this->travel(2)->seconds();
+        $this->artisan('mail:prune-quota')->assertSuccessful();
+        foreach ($prefixes as $prefix) {
+            $this->assertDatabaseMissing('cache', ['key' => $cache->getStore()->getPrefix().$prefix.'expired']);
+            self::assertSame('keep', $cache->get($prefix.'active'));
+        }
+        $this->assertDatabaseHas('cache', ['key' => $cache->getStore()->getPrefix().'other:expired']);
+    }
+
     public function test_cleanup_removes_only_expired_mailbox_and_login_counters_and_timers(): void
     {
         config(['cache.limiter' => 'database', 'cache.prefix' => 'mail_mm!%:']);

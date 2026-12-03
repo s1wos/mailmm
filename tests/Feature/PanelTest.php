@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class PanelTest extends TestCase
@@ -524,7 +525,42 @@ class PanelTest extends TestCase
         $this->getJson($returned->json('messages.next_page_url'))->assertJsonPath('messages.data.0.id', $original[24]);
     }
 
-    public function test_archive_recounts_when_a_lower_id_delivery_was_uncommitted_on_the_first_page(): void
+    public function test_an_unrelated_open_postgres_writer_does_not_recount_archive_pages(): void
+    {
+        if (DB::getDriverName() !== 'pgsql') {
+            $this->markTestSkipped('Exercises PostgreSQL snapshots.');
+        }
+        $writer = DB::build(['name' => 'archive-unrelated-writer'] + DB::connection()->getConfig());
+        $published = DB::build(['name' => 'archive-independent-writer'] + DB::connection()->getConfig());
+        try {
+            $writer->beginTransaction();
+            $writer->selectOne('select pg_current_xact_id()');
+            $published->selectOne('select pg_current_xact_id()');
+            $fields = ['recipient' => 'archive@example.test', 'from' => 'sender@example.test', 'received_at' => now()];
+            Message::insert(array_fill(0, 51, $fields));
+            $first = $this->actingAs(User::factory()->create(['is_admin' => true]))
+                ->getJson('/admin/archive')->assertJsonPath('messages.total', 51);
+            DB::enableQueryLog();
+            $this->getJson($first->json('messages.next_page_url'))->assertJsonPath('messages.total', 51);
+            foreach (DB::getQueryLog() as $query) {
+                $this->assertDoesNotMatchRegularExpression('/\b(count\s*\(|offset\b)/i', $query['query']);
+            }
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+            $writer->rollBack();
+            DB::purge($writer->getName());
+            DB::purge($published->getName());
+        }
+    }
+
+    public static function deliveryStates(): array
+    {
+        return [['pending' => false], ['pending' => true]];
+    }
+
+    #[DataProvider('deliveryStates')]
+    public function test_archive_recounts_when_a_lower_id_delivery_was_uncommitted_on_the_first_page(bool $pending): void
     {
         if (DB::getDriverName() !== 'pgsql') {
             $this->markTestSkipped('PostgreSQL can commit message IDs out of allocation order.');
@@ -536,7 +572,7 @@ class PanelTest extends TestCase
         $published = DB::build(['name' => 'archive-test-published'] + DB::connection()->getConfig());
         try {
             $writer->beginTransaction();
-            $id = $writer->table('messages')->insertGetId($fields + ['received_at' => $now, 'is_pending' => true]);
+            $id = $writer->table('messages')->insertGetId($fields + ['received_at' => $now, 'is_pending' => $pending]);
             $rows = [];
             for ($n = 0; $n < 50; $n++) {
                 $rows[] = $fields + ['received_at' => $now->copy()->subSeconds($n + 1)];
@@ -546,11 +582,19 @@ class PanelTest extends TestCase
                 ->getJson(route('panel.archive', compact('recipient'), false))->assertJsonPath('messages.total', 50);
             $writer->commit();
             $writer->table('messages')->where('id', $id)->update(['is_pending' => false]);
+            DB::enableQueryLog();
             $second = $this->getJson($first->json('messages.next_page_url'))->assertJsonCount(25, 'messages.data')
                 ->assertJsonPath('messages.total', 51)->assertJsonPath('messages.last_page', 3);
+            foreach (DB::getQueryLog() as $query) {
+                if (preg_match('/\bcount\s*\(/i', $query['query'])) {
+                    $this->assertStringContainsString('archive_publication', $query['query']);
+                }
+            }
             $this->getJson($second->json('messages.prev_page_url'))->assertJsonPath('messages.data.0.id', $id)
                 ->assertJsonPath('messages.total', 51);
         } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
             if ($writer->transactionLevel() > 0) {
                 $writer->rollBack();
             }

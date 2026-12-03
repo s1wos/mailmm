@@ -10,7 +10,7 @@ const emit = defineEmits<{ updated: [rule: ForwardingRule], refresh: [] }>()
 const form = usePanelForm()
 const { state } = form
 const path = '/admin/account/forwarding'
-const editing = ref(false)
+const editingVersion = ref<number | null>(null)
 const destination = ref<HTMLInputElement>()
 const code = ref<HTMLInputElement>()
 const notice = ref('')
@@ -41,7 +41,7 @@ onMounted(() => {
 onBeforeUnmount(() => clearTimeout(resendTimer))
 
 async function edit() {
-    editing.value = true
+    editingVersion.value = props.rule.version
     state.fields = {}
     state.message = ''
     notice.value = ''
@@ -54,7 +54,7 @@ async function save(event: SubmitEvent, method: string) {
     notice.value = ''
     const response = await form.submit<{ forwarding: ForwardingRule, message?: string }>(event, method)
     if (!response) return
-    editing.value = false
+    editingVersion.value = null
     emit('updated', response.forwarding)
     if (method === 'DELETE') notice.value = 'Ожидающие отправки отменены. Уже начатая передача может завершиться.'
     if (buttonAction === path + '/resend') notice.value = 'Код запрошен. Проверьте почту на адресе назначения.'
@@ -91,8 +91,9 @@ async function save(event: SubmitEvent, method: string) {
             </template>
             <p v-if="notice" class="hint">{{ notice }}</p>
         </div>
-        <template v-if="editing">
+        <template v-if="editingVersion !== null">
             <form class="stack-form" :action="path" method="post" @input="form.edited" @submit.prevent="save($event, 'PUT')">
+                <input type="hidden" name="version" :value="editingVersion">
                 <div>
                     <label for="forward-destination">Адрес назначения</label>
                     <input id="forward-destination" ref="destination" name="to" type="text" inputmode="email" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false"
@@ -108,7 +109,7 @@ async function save(event: SubmitEvent, method: string) {
                 <p class="hint">После подтверждения сюда будут приходить новые письма. Копии сохранятся в вашем ящике.</p>
                 <div class="rule-actions">
                     <button class="button primary" :disabled="state.pending || form.blocked(path)">{{ rule.sending_enabled ? 'Получить код' : 'Сохранить адрес' }}</button>
-                    <button class="button secondary" type="button" :disabled="state.pending" @click="editing = false; state.fields = {}; state.message = ''">Отменить</button>
+                    <button class="button secondary" type="button" :disabled="state.pending" @click="editingVersion = null; state.fields = {}; state.message = ''">Отменить</button>
                 </div>
             </form>
         </template>
@@ -148,7 +149,7 @@ async function save(event: SubmitEvent, method: string) {
         <div v-if="state.message || Object.keys(state.fields).length" class="error" role="alert">
             <p v-if="state.message">{{ state.message }}</p>
             <p v-for="(errors, field) in state.fields" :key="field">{{ errors[0] }}</p>
-            <button v-if="state.fields.version" type="button" class="button secondary" @click="$emit('refresh')">Обновить правило</button>
+            <button v-if="state.fields.version" type="button" class="button secondary" @click="editingVersion = null; state.fields = {}; $emit('refresh')">Обновить правило</button>
         </div>
     </section>
 </template>

@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createSSRApp, effectScope } from 'vue'
+import { createSSRApp, effectScope, reactive } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { usePanelForm } from '../../resources/js/panel/usePanelForm.ts'
 import { panelRequest, setPanelUser } from '../../resources/js/panel/http.ts'
-import { loadComponent } from './vueFixture.ts'
+import { loadComponent, mountSsrComponent } from './vueFixture.ts'
+
+test('editing a forwarding address retains the version displayed when the form opened', async t => {
+    const props = reactive({ rule: { status: 'disabled', version: 0, sending_enabled: true }, serverTime: '' })
+    const component = await loadComponent('/resources/js/panel/ForwardingRuleForm.vue')
+    const view = mountSsrComponent<{ edit(): Promise<void> }>(component, props)
+    t.after(view.unmount)
+    await view.state.edit()
+    props.rule = { status: 'active', version: 2, sending_enabled: true }
+    assert.match(await view.html(), /<input\b(?=[^>]*name="version")(?=[^>]*value="0")/)
+})
 
 test('a mutation identifies the account that opened its form and checks the session on conflict', async t => {
     const events = new EventTarget()

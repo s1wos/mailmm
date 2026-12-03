@@ -26,9 +26,11 @@ class MailboxInbox
 
     public static function sameReset(Email $mailbox, string $first, string $current): bool
     {
-        $from = explode('/', $first);
-        $now = explode('/', $current);
+        return self::partsHaveSameReset($mailbox, explode('/', $first), explode('/', $current));
+    }
 
+    private static function partsHaveSameReset(Email $mailbox, array $from, array $now): bool
+    {
         return count($from) === 5 && count($now) === 5 && $from[0] === 'v1' && $now[0] === 'v1'
             && $from[1] === (string) $mailbox->id && $now[1] === $from[1] && $from[3] === $now[3];
     }
@@ -42,8 +44,7 @@ class MailboxInbox
     {
         $from = explode('/', $since);
         $through = explode('/', $snapshot);
-        if (count($from) !== 5 || count($through) !== 5 || $from[0] !== 'v1' || $through[0] !== 'v1'
-            || $from[1] !== (string) $mailbox->id || $through[1] !== $from[1] || $from[3] !== $through[3]
+        if (! self::partsHaveSameReset($mailbox, $from, $through)
             || ! preg_match('/\A(?:-|\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?)\z/', $through[4])) {
             return null;
         }

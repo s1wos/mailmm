@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { splitMailLinks } from './mailLinks'
 import PlainMailBody from './PlainMailBody.vue'
 
@@ -7,7 +7,6 @@ const props = defineProps<{ html: string, plainText?: string | null, readVisible
 const textOnly = defineModel<boolean>('textOnly', { default: false })
 const emit = defineEmits<{ 'visible-text': [text: string, html: string] }>()
 const frame = ref<HTMLIFrameElement | null>(null)
-let observer: ResizeObserver | undefined
 
 const source = computed(() => {
     const proxy = typeof window === 'undefined' ? '' : window.location.origin + '/mail-images/'
@@ -87,13 +86,10 @@ function visibleText(doc: Document): string {
     }
 }
 
-function onLoad(event: Event) {
-    const element = frame.value
-    const doc = element?.contentDocument
-    if (!element || event.currentTarget !== element || !doc?.body || doc.URL !== 'about:srcdoc') return
-    observer?.disconnect()
+function prepareBody(element: HTMLIFrameElement, doc: Document) {
     linkifyText(doc)
     const resize = () => {
+        if (frame.value !== element) return
         // Measure from a stable viewport. Sender CSS can size blocks in vh or percentages.
         element.style.height = '150px'
         const height = Math.max(doc.body.scrollHeight, doc.body.getBoundingClientRect().height, 1)
@@ -103,26 +99,41 @@ function onLoad(event: Event) {
     if (props.readVisibleText) {
         emit('visible-text', visibleText(doc), props.html)
     }
-    observer = new ResizeObserver(resize)
+    const observer = new ResizeObserver(resize)
     observer.observe(doc.body)
+    return observer
 }
 
-onBeforeUnmount(() => observer?.disconnect())
-
-function toggleVersion() {
-    observer?.disconnect()
-    textOnly.value = !textOnly.value
-}
+watch(frame, (element, _, onCleanup) => {
+    if (!element) return
+    let nextFrame = 0
+    let observer: ResizeObserver | undefined
+    function waitForDocument() {
+        if (!element || frame.value !== element) return
+        const doc = element.contentDocument
+        // The frame starts with about:blank. Its srcdoc is ready to measure before images finish loading.
+        if (doc?.URL !== 'about:srcdoc' || doc.readyState === 'loading' || !doc.body) {
+            nextFrame = requestAnimationFrame(waitForDocument)
+            return
+        }
+        observer = prepareBody(element, doc)
+    }
+    waitForDocument()
+    onCleanup(() => {
+        cancelAnimationFrame(nextFrame)
+        observer?.disconnect()
+    })
+}, { flush: 'post' })
 </script>
 
 <template>
     <div class="formatted-mail">
-        <button v-if="plainText?.trim()" type="button" class="version-switch" @click="toggleVersion">
+        <button v-if="plainText?.trim()" type="button" class="version-switch" @click="textOnly = !textOnly">
             {{ textOnly ? 'Показать HTML-версию' : 'Показать текстовую версию' }}
         </button>
         <div v-if="textOnly && plainText?.trim()" class="plain-version"><PlainMailBody :text="plainText" /></div>
         <iframe v-else :key="html" ref="frame" title="Содержимое письма" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-            referrerpolicy="no-referrer" :srcdoc="source" @load="onLoad" />
+            referrerpolicy="no-referrer" :srcdoc="source" />
     </div>
 </template>
 
