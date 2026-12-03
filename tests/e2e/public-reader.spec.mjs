@@ -24,6 +24,21 @@ function letter(page, number) {
 const reader = page => page.locator('#letter-subject')
 const top = element => element.getBoundingClientRect().top
 
+test('help and about have the same workspace bounds as the inbox', async ({ page, stack }) => {
+    for (const viewport of [{ width: 1920, height: 1080 }, { width: 390, height: 915 }]) {
+        await page.setViewportSize(viewport)
+        await openRealtimeMailbox(page, stack.url)
+        const workspace = page.locator('.workspace-shell')
+        const inboxBounds = await workspace.boundingBox()
+
+        for (const path of ['/help', '/about']) {
+            await page.goto(stack.url + path)
+            await expect(page.locator('.info-page')).toBeVisible()
+            expect(await workspace.boundingBox(), path).toEqual(inboxBounds)
+        }
+    }
+})
+
 test('empty inbox uses the desktop viewport at normal and reduced zoom', async ({ page, stack }) => {
     await openRealtimeMailbox(page, stack.url)
     await expect(page.getByText('Писем пока нет')).toBeVisible()

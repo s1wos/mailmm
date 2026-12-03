@@ -22,10 +22,10 @@ ul { list-style: none; padding: 0; }
 }
 .workspace-shell {
     --workspace-padding: clamp(20px, 2.5vw, 36px);
-    width: 100%; max-width: 1320px; margin: 0 auto; border: 1px solid #ffffffae;
+    width: 100%; margin: 0 auto; border: 1px solid #ffffffae;
     background: var(--mm-canvas); border-radius: 28px; box-shadow: 0 16px 58px #34355d0c;
 }
-.mail-workspace { max-width: none; display: flex; flex-direction: column; }
+.mail-workspace { display: flex; flex-direction: column; }
 .mail-workspace .workspace-main, .mail-page, .mail-section, .mail-surface { display: flex; flex-direction: column; flex: 1 0 auto; }
 .empty-state, .mail-panes { flex: 1 0 auto; }
 .site-header {
