@@ -26,6 +26,8 @@ class Message extends Model
 
     public const RETENTION_DAYS = 365;
 
+    public const MIME_BODY_VERSION = 2;
+
     public const PREVIEW_CACHE_PREFIX = 'mail-preview:';
 
     private const MAX_CACHED_PREVIEW_BYTES = 256 * 1024;
@@ -43,6 +45,7 @@ class Message extends Model
         'subject',
         'body_text',
         'body_html',
+        'mime_body_version',
         'mime_may_have_preview',
         'received_at',
         'attachments',
@@ -52,12 +55,13 @@ class Message extends Model
         'forwarding_context',
     ];
 
-    protected $hidden = ['raw_path', 'raw_size', 'raw_sha256', 'forwarding_context', 'mime_may_have_preview'];
+    protected $hidden = ['raw_path', 'raw_size', 'raw_sha256', 'forwarding_context', 'mime_body_version', 'mime_may_have_preview'];
 
     protected $casts = [
         'received_at' => 'datetime',
         'attachments' => 'array',
         'is_pending' => 'boolean',
+        'mime_body_version' => 'integer',
         'mime_may_have_preview' => 'boolean',
         'raw_size' => 'integer',
         'forwarding_context' => 'array',
@@ -104,10 +108,7 @@ class Message extends Model
 
     public function readableBody(): ?string
     {
-        if ($this->delivery_key !== null && $this->hasOriginal() && array_any($this->attachments ?? [], static fn (array $file) =>
-            ! isset($file['body_text_checked']) && in_array($file['mime'] ?? null, MailParserService::TEXT_MIME_TYPES, true))) {
-            return $this->legacyMimeBody();
-        }
+        $this->refreshMimeBody();
         if ($this->delivery_key === null && trim($this->body_text ?? '') === '' && $this->body_html !== null && $this->body_html !== '') {
             return MailParserService::readableHtml($this->body_html);
         }
@@ -128,34 +129,29 @@ class Message extends Model
         };
     }
 
-    private function legacyMimeBody(): ?string
+    private function refreshMimeBody(): void
     {
-        // Older manifests can include a named text file both in attachments and in the archived body.
-        $key = self::PREVIEW_CACHE_PREFIX.'body:v1:'.$this->id.':'.$this->raw_sha256;
-        $cache = self::previewCache();
-        $cached = rescue(fn () => $cache?->get($key), report: false);
-        if ($cached !== null) {
-            return $cached[0];
+        if ($this->mime_body_version >= self::MIME_BODY_VERSION || $this->delivery_key === null || ! $this->hasOriginal()) {
+            return;
         }
         $original = $this->verifiedOriginal();
         if ($original === null) {
-            return $this->body_text;
+            return;
         }
         try {
-            $body = app(MailParserService::class)->originalBodyText($original);
+            $fields = app(MailParserService::class)->originalBody($original);
         } catch (\Exception|\ValueError) {
-            return $this->body_text;
+            return;
         } finally {
             if (is_resource($original)) {
                 fclose($original);
             }
         }
-        if (strlen($body ?? '') <= self::MAX_CACHED_PREVIEW_BYTES) {
-            $until = now()->addMinutes(30)->min(self::expiresAt($this->received_at));
-            rescue(fn () => $cache?->put($key, [$body], $until), report: false);
-        }
-
-        return $body;
+        // Correct only derived fields. The attachment manifest and mailbox publication order stay intact.
+        $fields['mime_body_version'] = self::MIME_BODY_VERSION;
+        self::whereKey($this->id)->where('raw_sha256', $this->raw_sha256)->where('mime_body_version', $this->mime_body_version)
+            ->toBase()->update($fields);
+        $this->fill($fields)->syncOriginalAttributes(array_keys($fields));
     }
 
     /** @return string|resource|null Small originals are read once. The caller closes larger streams. */
@@ -195,6 +191,7 @@ class Message extends Model
     /** @param list<string>|null $plainAlternatives */
     public function htmlPreview(?array &$plainAlternatives = null): ?string
     {
+        $this->refreshMimeBody();
         if ($this->mime_may_have_preview === false && $this->hasOriginal() && ($this->body_html ?? '') === '') {
             if ($plainAlternatives !== null) {
                 $plainAlternatives = [];
@@ -230,7 +227,7 @@ class Message extends Model
     private function verifiedPreview(mixed $original, callable $proxy, ?array &$plainAlternatives): ?string
     {
         // Bump the version when changing MIME selection, sanitization or generated image URLs.
-        $key = self::PREVIEW_CACHE_PREFIX.'v1:'.$this->id.':'.$this->raw_sha256.':'.hash('sha256', config('app.key'));
+        $key = self::PREVIEW_CACHE_PREFIX.'v2:'.$this->id.':'.$this->raw_sha256.':'.hash('sha256', config('app.key'));
         $cache = self::previewCache();
         $preview = rescue(fn () => $cache?->get($key), report: false);
         if ($preview === null) {

@@ -57,6 +57,6 @@ export interface EmailMessage extends MessageHeader {
 
 export interface ForwardAvailability {
     available: boolean
-    reason: 'mode_disabled' | null
+    reason: 'mode_disabled' | 'blocked_by_filter' | 'ingress_unavailable' | 'untrusted_authentication_results' | null
     content: 'original' | 'archive'
 }

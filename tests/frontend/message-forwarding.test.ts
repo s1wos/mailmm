@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { shallowReactive, type Ref } from 'vue'
+import type { ForwardAvailability } from '../../resources/js/model/types.ts'
 import { loadComponent, mountSsrComponent } from './vueFixture.ts'
 
 const page = { userId: 17, messageId: 42, readStartedAt: 0, initialForwards: [], availability: { available: true, reason: null, content: 'original' } }
@@ -25,6 +26,23 @@ test('an open card enables forwarding when a fresh read lifts the pause', async 
     card.props.availability = page.availability
     await flush()
     assert.match(await card.html(), /id="forward"/)
+})
+
+test('a blocked letter explains the filter rejection before opening the form and after a stale form submits', async t => {
+    const blocked: ForwardAvailability = { available: false, reason: 'blocked_by_filter', content: 'original' }
+    const card = await mount({ ...page, availability: blocked })
+    t.after(card.unmount)
+    assert.match(await card.html(), /Почтовый фильтр заблокировал пересылку/)
+    assert.doesNotMatch(await card.html(), /id="forward"/)
+
+    card.props.availability = { available: true, reason: null, content: 'original' }
+    await card.state.open()
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 'blocked_by_filter' }, { status: 422 }))
+    card.state.to.value = operation.destination
+    await card.state.send()
+    const html = await card.html()
+    assert.match(html, /Почтовый фильтр заблокировал пересылку/)
+    assert.doesNotMatch(html, /name="to"|>Отправить</)
 })
 
 test('a disabled POST is superseded only by a page read started after the rejection', async t => {
@@ -181,13 +199,15 @@ test('a lost POST response keeps its UUID across a reload and only the initiatin
     const other = await mount({ ...page, userId: 18 })
     assert.doesNotMatch(await other.html(), /reader@example\.test|Повторить запрос/)
     other.unmount()
-    const recovered = await mount(page)
+    // Availability now blocks new operations, but the earlier POST may already have succeeded.
+    const recovered = await mount({ ...page, availability: { ...page.availability, available: false, reason: 'blocked_by_filter' } })
     t.after(recovered.unmount)
     assert.match(await recovered.html(), /reader@example\.test/)
     await recovered.state.send()
     assert.deepEqual(sent[1], sent[0])
     assert.equal(records.size, 0)
     assert.match(await recovered.html(), /В очереди/)
+    assert.doesNotMatch(await recovered.html(), /id="forward"|name="to"/)
 })
 
 test('a new forward checks status immediately and returns to normal polling after a short window', async t => {

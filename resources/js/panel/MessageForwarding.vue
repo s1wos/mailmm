@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import type { ForwardAvailability } from '../model/types'
-import { describeForwardError, newForwardId, readPendingForward, savePendingForward } from './forwarding'
+import { describeForwardError, manualForwardBlockMessage, newForwardId, readPendingForward, savePendingForward } from './forwarding'
 import { formatTimestamp } from './format'
 import { PanelHttpError, panelRequest } from './http'
 import type { MailForward } from './types'
@@ -23,9 +23,13 @@ const draft = ref<ReturnType<typeof readPendingForward>>(null)
 const expanded = ref(false)
 const pending = ref(false)
 const denied = ref(false)
-const modeDisabledAt = ref<number>()
-const available = computed(() => props.availability.available
-    && (modeDisabledAt.value === undefined || props.readStartedAt > modeDisabledAt.value))
+const rejected = ref<{ at: number, message: string }>()
+const blockMessage = computed(() => {
+    if (rejected.value && props.readStartedAt <= rejected.value.at) return rejected.value.message
+    return props.availability.available ? undefined : manualForwardBlockMessage(props.availability.reason)
+})
+// A saved request may already have succeeded while its response was lost.
+const canSubmit = computed(() => !!draft.value || (props.availability.available && !blockMessage.value))
 const to = ref('')
 const error = ref('')
 const pollError = ref('')
@@ -83,7 +87,7 @@ function accessLost(cause: unknown) {
 }
 
 async function send() {
-    if (pending.value || denied.value || !available.value) return
+    if (pending.value || denied.value || !canSubmit.value) return
     const target = draft.value?.to ?? to.value.trim()
     if (!target) return
     pending.value = true
@@ -108,8 +112,9 @@ async function send() {
         if (lifetime.signal.aborted || accessLost(cause)) return
         if (cause instanceof PanelHttpError && cause.status < 500) {
             setDraft(null)
-            if (cause.code === 'mode_disabled') {
-                modeDisabledAt.value = performance.now()
+            const message = manualForwardBlockMessage(cause.code)
+            if (message) {
+                rejected.value = { at: performance.now(), message }
                 return
             }
             error.value = Object.values(cause.errors)[0]?.[0] ?? (cause.code ? describeForwardError(cause.code) : cause.message)
@@ -162,7 +167,7 @@ async function refreshStatuses() {
 }
 
 watch(() => route.hash, hash => {
-    if (hash === '#forward' && available.value && !denied.value) void open()
+    if (hash === '#forward' && canSubmit.value && !denied.value) void open()
 })
 onMounted(() => {
     const saved = readPendingForward(props.userId, props.messageId)
@@ -172,7 +177,7 @@ onMounted(() => {
         to.value = saved.to
         error.value = 'Ответ на предыдущий запрос не получен. Повторите его, чтобы узнать результат.'
     }
-    if (available.value && (draft.value || route.hash === '#forward')) void open()
+    if (canSubmit.value && (draft.value || route.hash === '#forward')) void open()
     schedulePoll()
     globalThis.document?.addEventListener('visibilitychange', schedulePoll)
 })
@@ -186,7 +191,8 @@ onBeforeUnmount(() => {
 <template>
     <section class="message-forward" aria-label="Пересылка письма">
         <template v-if="!denied">
-            <template v-if="available">
+            <p v-if="blockMessage" class="hint">{{ blockMessage }}</p>
+            <template v-if="canSubmit">
                 <button v-if="!expanded" id="forward" ref="trigger" class="button secondary" type="button" aria-expanded="false" @click="open">Переслать</button>
                 <form v-else class="stack-form" method="post" :action="path" @submit.prevent="send">
                     <div>
@@ -206,7 +212,6 @@ onBeforeUnmount(() => {
                     </div>
                 </form>
             </template>
-            <p v-else class="hint">Ручная пересылка выключена.</p>
         </template>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <div role="status" aria-live="polite">

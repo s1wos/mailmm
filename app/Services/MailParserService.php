@@ -5,6 +5,7 @@ namespace App\Services;
 use App\DTO\ParsedMail;
 use Dom\HTMLDocument;
 use League\Uri\Uri;
+use WeakMap;
 use ZBateson\MailMimeParser\Header\AddressHeader;
 use ZBateson\MailMimeParser\IMessage;
 use ZBateson\MailMimeParser\MailMimeParser;
@@ -18,6 +19,9 @@ class MailParserService
     private const BITMAP_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
     private const MULTIPART_RELATED = 'multipart/related';
+
+    /** @var WeakMap<IMimePart, array<string, true>> */
+    private WeakMap $unnamedAlternativeTypes;
 
     public function parse(string $raw): ParsedMail
     {
@@ -141,10 +145,15 @@ class MailParserService
         return $message;
     }
 
-    /** @param resource|string $original */
-    public function originalBodyText(mixed $original): ?string
+    /**
+     * @param resource|string $original
+     * @return array{body_text: ?string, mime_may_have_preview: bool}
+     */
+    public function originalBody(mixed $original): array
     {
-        return $this->bodyText($this->parseOriginal($original));
+        $message = $this->parseOriginal($original);
+
+        return ['body_text' => $this->bodyText($message), 'mime_may_have_preview' => $this->mayHavePreview($message)];
     }
 
     /**
@@ -195,7 +204,7 @@ class MailParserService
             return $parent === null || $relatedRoot || ($disposition === 'inline' && $parent->getContentType() === 'multipart/mixed')
                 ? $type : null;
         }
-        if (! $relatedRoot && ($part->getFilename() ?? '') !== '') {
+        if ($this->hasSeparateFilename($part, $relatedRoot)) {
             return null;
         }
         if ($type === 'text/html' || $type === 'text/plain') {
@@ -323,6 +332,37 @@ class MailParserService
         return 'data:'.$type.';base64,'.base64_encode((string) $part->getBinaryContentStream());
     }
 
+    private function hasSeparateFilename(IMessagePart $part, bool $relatedRoot): bool
+    {
+        if ($relatedRoot || ($part->getFilename() ?? '') === '') {
+            return false;
+        }
+        $parent = $part->getParent();
+        if ($parent?->getContentType() === 'multipart/signed' && $parent->getChild(0) === $part) {
+            return false;
+        }
+        if ($parent?->getContentType() !== 'multipart/alternative') {
+            return true;
+        }
+        if ($part->getContentDisposition(null) === 'inline') {
+            return false;
+        }
+
+        // With no explicit disposition, prefer a sibling that provides the same format without a filename.
+        $this->unnamedAlternativeTypes ??= new WeakMap;
+        if (! isset($this->unnamedAlternativeTypes[$parent])) {
+            $types = [];
+            foreach ($parent->getChildParts() as $other) {
+                if (($other->getFilename() ?? '') === '' && $other->getContentDisposition() !== 'attachment') {
+                    $types[$other->getContentType()] = true;
+                }
+            }
+            $this->unnamedAlternativeTypes[$parent] = $types;
+        }
+
+        return isset($this->unnamedAlternativeTypes[$parent][$part->getContentType()]);
+    }
+
     private function bodyText(IMessagePart $part, bool $plainOnly = false, bool $relatedRoot = false): ?string
     {
         if ($part->getContentDisposition() === 'attachment') {
@@ -332,8 +372,8 @@ class MailParserService
         if ($plainOnly && $type === 'multipart/digest') {
             return null;
         }
-        if (! $relatedRoot && $part->getParent() !== null && ($plainOnly || in_array($type, self::TEXT_MIME_TYPES, true))
-            && ($part->getFilename() ?? '') !== '') {
+        if ($part->getParent() !== null && ($plainOnly || in_array($type, self::TEXT_MIME_TYPES, true))
+            && $this->hasSeparateFilename($part, $relatedRoot)) {
             return null;
         }
         if ($type === 'text/plain') {

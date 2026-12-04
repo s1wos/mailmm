@@ -102,6 +102,18 @@ class MailParserTest extends TestCase
         self::assertSame("Receipt\nOrder details\nItem Amount\nDelivery 12 EUR\nCode: 012345", $mail->bodyText);
     }
 
+    public function test_a_named_inline_signed_body_remains_readable_alongside_its_signature(): void
+    {
+        $raw = "Content-Type: multipart/signed; boundary=s; protocol=\"application/pgp-signature\"\r\n\r\n"
+            ."--s\r\nContent-Type: text/html; name=receipt.html\r\nContent-Disposition: inline\r\n\r\n<p>Signed receipt</p>\r\n"
+            ."--s\r\nContent-Type: application/pgp-signature; name=signature.asc\r\n\r\nSignature\r\n--s--\r\n";
+        $parser = new MailParserService;
+        $mail = $parser->parse($raw);
+        self::assertSame('Signed receipt', $mail->bodyText);
+        self::assertStringContainsString('<p>Signed receipt</p>', $parser->htmlPreview($raw) ?? '');
+        self::assertSame(['signature.asc'], array_column($mail->attachments, 'filename'));
+    }
+
     public function test_related_saves_named_text_resources_and_excludes_the_named_root(): void
     {
         $bytes = "Line one\r\nLine two\r\n";

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ArrowLeft, Copy, Download, Forward, Paperclip } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 import type { EmailMessage, MessageSummary } from '../model/types'
+import { manualForwardBlockMessage } from '../panel/forwarding'
 import MailboxWarning from './MailboxWarning.vue'
 import MessageFolderAction from './MessageFolderAction.vue'
 import PlainMailBody from './PlainMailBody.vue'
@@ -97,7 +98,7 @@ function fileSize(size: number) {
         <RouterLink v-if="message?.forwarding?.available" class="text-btn forward-link" :to="'/admin/messages/' + message.id + '#forward'">
             <Forward aria-hidden="true" /> Переслать
         </RouterLink>
-        <p v-else-if="message?.forwarding?.reason === 'mode_disabled'" class="forward-hint">Ручная пересылка выключена.</p>
+        <p v-else-if="message?.forwarding?.reason" class="forward-hint">{{ manualForwardBlockMessage(message.forwarding.reason) }}</p>
     </article>
 </template>
 

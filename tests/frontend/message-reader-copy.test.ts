@@ -54,6 +54,14 @@ test('the reader waits for matching details and rendered HTML from the current l
     assert.doesNotMatch(await reader.html(), /Скопировать код/u)
 })
 
+test('the public reader explains why forwarding is blocked for this letter', async t => {
+    const reader = await mountReader(t)
+    reader.props.message!.forwarding = { available: false, reason: 'blocked_by_filter', content: 'original' }
+    const html = await reader.html()
+    assert.match(html, /Почтовый фильтр заблокировал пересылку/)
+    assert.doesNotMatch(html, /#forward/)
+})
+
 test('copy feedback belongs to the current message and mailbox even when their codes match', async t => {
     const reader = await mountReader(t)
     const old = reader.state.copyCode()

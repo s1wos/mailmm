@@ -189,20 +189,50 @@ test('a disabled domain refreshes choices and keeps the old mailbox until a new 
         requests.push(init.method + ' ' + url)
         if (url === '/api/email') return address(first)
         if (url === '/api/messages') return list(first.id)
+        if (url === '/api/messages/4') return detail(4)
         if (url === '/api/email/options') return Response.json({ data: requests.includes('POST /api/emails')
             ? [available] : [{ domain: 'mail.test', formats: ['random', 'words'] }] })
         return Response.json({ errors: { domain: [rejected] } }, { status: 422 })
     })
     const store = useEmailStore()
     await store.refresh()
+    await store.openMessage(4)
     await store.loadOptions()
     const correction = await store.rotate({ domain: 'mail.test', format: 'words' })
-    assert.deepEqual(requests, ['GET /api/email', 'GET /api/messages', 'GET /api/email/options', 'POST /api/emails', 'GET /api/email/options'])
+    assert.deepEqual(requests, ['GET /api/email', 'GET /api/messages', 'GET /api/messages/4', 'GET /api/email/options', 'POST /api/emails', 'GET /api/email/options'])
     assert.equal(correction, rejected)
     assert.deepEqual(store.domainOptions, [available])
     assert.deepEqual(store.mailbox, first)
     assert.deepEqual(store.messages, [message])
+    assert.equal(store.selectedId, 4)
+    assert.equal(store.detail?.body_text, 'Full text')
 })
+
+for (const status of [200, 401]) {
+    test(`a reader request finishing with HTTP ${status} after a rejected rotation still applies to the same mailbox`, async t => {
+        const late = Promise.withResolvers<Response>()
+        t.mock.method(globalThis, 'fetch', async (url: string) => {
+            if (url === '/api/email') return address(first)
+            if (url === '/api/messages') return list(first.id)
+            if (url === '/api/messages/4') return late.promise
+            return Response.json({ errors: { domain: ['Disabled'] }, options: [] }, { status: 422 })
+        })
+        const store = useEmailStore()
+        await store.refresh()
+        const reading = store.openMessage(4)
+        await store.rotate()
+        late.resolve(status === 200 ? detail(4) : new Response(null, { status }))
+        await reading
+        if (status === 200) {
+            assert.equal(store.selectedId, 4)
+            assert.equal(store.detail?.body_text, 'Full text')
+        } else {
+            assert.equal(store.mailbox, null)
+            assert.equal(store.selectedId, null)
+            assert.equal(store.bootstrapFailure, 'denied')
+        }
+    })
+}
 
 test('a rejected rotation can return corrected choices without issuing a second options request', async t => {
     const available = { domain: 'active.example.test', formats: ['random'] }
@@ -302,13 +332,15 @@ test('a transient failure reading the mailbox after rotation can be retried with
     assert.deepEqual(requests, ['POST /api/emails', 'GET /api/email', 'GET /api/email', 'GET /api/messages'])
 })
 
-test('a late list response cannot restore an open letter after a confirmed rotation', async (t) => {
+test('late list and letter responses cannot restore the reader after a confirmed rotation', async (t) => {
     let current = first
     let holdNext = false
     const started = Promise.withResolvers<void>()
     const late = Promise.withResolvers<Response>()
+    const letter = Promise.withResolvers<Response>()
     t.mock.method(globalThis, 'fetch', async (url: string) => {
         if (url === '/api/emails') current = second
+        if (url === '/api/messages/4') return letter.promise
         if (url !== '/api/messages') return address(current)
         if (holdNext) {
             holdNext = false
@@ -319,17 +351,20 @@ test('a late list response cannot restore an open letter after a confirmed rotat
     })
     const store = useEmailStore()
     await store.refresh()
-    store.selectedId = message.id
+    const read = store.openMessage(message.id)
     holdNext = true
     const refresh = store.refresh()
     await started.promise
     const rotation = store.rotate()
-    assert.equal(store.selectedId, null)
+    assert.equal(store.selectedId, message.id)
     late.resolve(list(first.id))
     await Promise.all([refresh, rotation])
+    letter.resolve(detail(message.id))
+    await read
     assert.equal(store.mailbox?.id, second.id)
     assert.deepEqual(store.messages, [])
     assert.equal(store.selectedId, null)
+    assert.equal(store.detail, null)
 })
 
 test('a session rotated in another tab never shows its letters under the previous address', async (t) => {
@@ -695,19 +730,32 @@ test('a historical page in flight advances the restored boundary after a device 
     assert.equal(store.nextCursor, '3')
 })
 
-test('keeps an issued mailbox accessible and explains the pause after a rejected rotation', async (t) => {
-    const paused = () => Response.json({ code: 'guest_issuance_paused', message: 'Выдача временных адресов приостановлена.' }, { status: 503 })
-    t.mock.method(globalThis, 'fetch', async (url: string) => {
-        if (url === '/api/emails') return paused()
-        return url === '/api/email' ? address(first) : list(first.id)
+for (const [status, code, warning] of [
+    [503, 'guest_issuance_paused', /приостановлена/],
+    [429, 'guest_issuance_quota_exceeded', /лимит/i],
+    [429, 'action_rate_limited', /много запросов/i],
+] as const) {
+    test(`a rejected rotation keeps the open letter on ${code}`, async t => {
+        const requests: string[] = []
+        t.mock.method(globalThis, 'fetch', async (url: string) => {
+            requests.push(url)
+            if (url === '/api/emails') return Response.json({ code }, { status })
+            if (url === '/api/messages/4') return detail(4)
+            return url === '/api/email' ? address(first) : list(first.id)
+        })
+        const store = useEmailStore()
+        await store.refresh()
+        await store.openMessage(4)
+        requests.length = 0
+        await store.rotate()
+        assert.equal(store.selectedId, 4)
+        assert.equal(store.detail?.body_text, 'Full text')
+        assert.equal(store.mailbox?.id, first.id)
+        assert.deepEqual(store.messages, [message])
+        assert.match(store.rotationError, warning)
+        assert.deepEqual(requests, ['/api/emails'])
     })
-    const store = useEmailStore()
-    await store.refresh()
-    await store.rotate()
-    assert.equal(store.mailbox?.id, first.id)
-    assert.deepEqual(store.messages, [message])
-    assert.match(store.rotationError, /приостановлена/)
-})
+}
 
 test('a failed change of a guest address does not leave an alert on the next mailbox', async (t) => {
     let ownerLoggedIn = false
@@ -754,19 +802,6 @@ test('clears the previous owner and open letter when the new guest session canno
     assert.equal(store.selectedId, null)
     assert.equal(store.detail, null)
     assert.match(store.error, /лимит/i)
-})
-
-test('restores an active guest mailbox when its rotation exceeds the issuance quota', async (t) => {
-    t.mock.method(globalThis, 'fetch', async (url: string) => {
-        if (url === '/api/emails') return Response.json({ code: 'guest_issuance_quota_exceeded' }, { status: 429 })
-        return url === '/api/email' ? address(first) : list(first.id)
-    })
-    const store = useEmailStore()
-    await store.refresh()
-    await store.rotate()
-    assert.equal(store.mailbox?.id, first.id)
-    assert.deepEqual(store.messages, [message])
-    assert.match(store.rotationError, /лимит/i)
 })
 
 test('loads one selected body on demand and ignores an older selection resolving later', async (t) => {

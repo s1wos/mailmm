@@ -67,6 +67,38 @@ class ForwardingRequestsTest extends TestCase
         $this->actingAs($owner)->postJson($url, $data)->assertNotFound();
     }
 
+    public function test_known_ingress_rejection_leaves_the_manual_quota_available_for_a_deferred_check(): void
+    {
+        config(['forwarding.manual_enabled' => true, 'forwarding.limits.manual_per_user' => 1]);
+        $owner = $this->owner();
+        $this->actingAs($owner);
+        $blocked = $this->letter($owner);
+        $blocked->update(['forwarding_context' => ['blocked_reason' => 'blocked_by_filter']]);
+        $payload = ['to' => 'reader@example.org', 'request_id' => (string) Str::uuid()];
+        $this->postJson("/admin/messages/{$blocked->id}/forwards", $payload)
+            ->assertUnprocessable()->assertJsonPath('code', 'blocked_by_filter');
+        $this->assertDatabaseEmpty('forwarding_quota_buckets');
+        $this->assertDatabaseEmpty('mail_forwards');
+        $this->assertDatabaseEmpty('jobs');
+        $this->getJson("/admin/messages/{$blocked->id}")->assertOk()
+            ->assertJsonPath('letter.forwarding.available', false)->assertJsonPath('letter.forwarding.reason', 'blocked_by_filter');
+        $this->getJson("/api/messages/{$blocked->id}")->assertOk()
+            ->assertJsonPath('data.forwarding.available', false)->assertJsonPath('data.forwarding.reason', 'blocked_by_filter');
+
+        $deferred = $this->letter($owner);
+        $deferred->update(['forwarding_context' => ['manual_check_deferred' => true]]);
+        $this->getJson("/admin/messages/{$deferred->id}")->assertOk()
+            ->assertJsonPath('letter.forwarding.available', true)->assertJsonPath('letter.forwarding.reason', null);
+        $url = "/admin/messages/{$deferred->id}/forwards";
+        $id = $this->postJson($url, $payload)->assertAccepted()->json('forward.id');
+        $deferred->update(['forwarding_context' => ['blocked_reason' => 'untrusted_authentication_results']]);
+        $this->postJson($url, $payload)->assertAccepted()->assertJsonPath('forward.id', $id);
+        $this->postJson($url, ['request_id' => (string) Str::uuid()] + $payload)->assertUnprocessable()
+            ->assertJsonPath('code', 'untrusted_authentication_results');
+        $this->assertDatabaseCount('mail_forwards', 1);
+        $this->assertDatabaseCount('jobs', 1);
+    }
+
     public function test_archive_content_and_attachments_count_toward_the_hourly_byte_limit(): void
     {
         config(['forwarding.manual_enabled' => true, 'forwarding.limits.bytes' => 512]);

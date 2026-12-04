@@ -238,24 +238,36 @@ test('mobile reader focuses the inbox heading when the last letter expires durin
     await expect(page.locator('.address-value')).toHaveText(address)
 })
 
-test('changing mailbox from a rotated reader focuses the new inbox after the request finishes', async ({ page, stack }) => {
+test('a rotated reader keeps its letter after a rejected address change and leaves it after a successful one', async ({ page, stack }) => {
     const address = await seedMailbox(page, stack, 3)
     const row = letter(page, 2)
     await row.click()
     await expect(page).toHaveURL(stack.url + '/#reader')
     await expect(reader(page)).toHaveText('History letter 2')
     await page.setViewportSize({ width: 601, height: 480 })
-    await page.getByRole('button', { name: 'Сменить адрес', exact: true }).click()
+    const open = page.getByRole('button', { name: 'Сменить адрес', exact: true })
+    const dialog = page.getByRole('dialog')
+    await open.click()
+    const error = 'На выбранном домене выдача остановлена.'
+    await page.route('**/api/emails', route => route.fulfill({
+        status: 422, json: { errors: { domain: [error] }, options: [{ domain: 'other.test', formats: ['random'] }] },
+    }), { times: 1 })
+    await dialog.getByRole('button', { name: 'Сменить адрес' }).click()
+    await expect(dialog.getByText(error)).toBeVisible()
+    await dialog.getByRole('button', { name: 'Отмена' }).click()
+    await expect(page).toHaveURL(stack.url + '/#reader')
+    await expect(reader(page)).toHaveText('History letter 2')
 
+    await open.click()
     const pending = Promise.withResolvers()
     await page.route('**/api/emails', route => { pending.resolve(route) }, { times: 1 })
     await page.getByRole('dialog').getByRole('button', { name: 'Сменить адрес' }).click()
     const route = await pending.promise
     expect(route.request().method()).toBe('POST')
-    await expect(page).toHaveURL(stack.url + '/')
     await expect(page.locator('.address-value')).toHaveText(address)
     await route.continue()
 
+    await expect(page).toHaveURL(stack.url + '/')
     await expect(page.locator('.address-value')).not.toHaveText(address)
     await expect(page.getByText('Писем пока нет')).toBeVisible()
     await expect(row).toHaveCount(0)

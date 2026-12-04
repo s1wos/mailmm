@@ -53,6 +53,7 @@ class MailDeliveryService
             'from_name' => $parsed->fromName,
             'subject' => $parsed->subject,
             'body_text' => $parsed->bodyText,
+            'mime_body_version' => Message::MIME_BODY_VERSION,
             'mime_may_have_preview' => $parsed->mayHavePreview,
             'attachments' => $files,
         ];

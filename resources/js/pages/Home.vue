@@ -117,7 +117,7 @@ onMounted(() => {
         let opened = false
         const stop = watchEffect(() => {
             if (store.loading && !opened) return
-            if (store.rotating || store.mailbox?.id !== entry.mailboxId
+            if (store.mailbox?.id !== entry.mailboxId
                 || !store.messages.some(row => row.id === entry.messageId)
                 || (opened && store.selectedId !== entry.messageId)) {
                 returnToList(opened)

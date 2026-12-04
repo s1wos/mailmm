@@ -1,3 +1,16 @@
+import type { ForwardAvailability } from '../model/types'
+
+const manualBlockMessages = {
+    mode_disabled: 'Ручная пересылка выключена.',
+    ingress_unavailable: 'Недостаточно данных для проверки входящего письма.',
+    untrusted_authentication_results: 'Не удалось подтвердить сведения о подлинности письма.',
+    blocked_by_filter: 'Почтовый фильтр заблокировал пересылку письма.',
+} satisfies Record<NonNullable<ForwardAvailability['reason']>, string>
+
+export function manualForwardBlockMessage(code?: string | null): string | undefined {
+    if (code && Object.hasOwn(manualBlockMessages, code)) return manualBlockMessages[code as keyof typeof manualBlockMessages]
+}
+
 export function describeForwardError(code: string) {
     const messages: Record<string, string> = {
         original_unavailable: 'Оригинал письма недоступен.',
@@ -28,14 +41,11 @@ export function describeForwardError(code: string) {
         quota_exceeded: 'Достигнут лимит отправок.',
         quota_deferred: 'Отправка отложена до следующего доступного окна.',
         invalid_recipient: 'Адрес получателя недопустим.',
-        ingress_unavailable: 'Недостаточно данных для проверки входящего письма.',
-        untrusted_authentication_results: 'Не удалось подтвердить сведения о подлинности письма.',
         invalid_authentication_results: 'Проверка подлинности вернула недопустимый результат.',
         scanner_unavailable: 'Сервис проверки входящей почты недоступен.',
         scanner_deferred: 'Проверка входящего письма временно отложена.',
-        blocked_by_filter: 'Почтовый фильтр заблокировал пересылку письма.',
     }
-    return messages[code] ?? 'Не удалось выполнить пересылку.'
+    return messages[code] ?? manualForwardBlockMessage(code) ?? 'Не удалось выполнить пересылку.'
 }
 
 interface PendingForward {

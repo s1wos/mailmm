@@ -330,6 +330,49 @@ class MailDeliveryTest extends TestCase
         self::assertCount(2, $letter->attachments);
     }
 
+    #[DataProvider('namedAlternativeDeliveries')]
+    public function test_readers_show_named_alternatives_and_keep_the_downloadable_file(bool $archived, string $disposition): void
+    {
+        $owner = User::factory()->create(['email' => 'reader@mail.test']);
+        $owner->mailbox()->create(['email' => $owner->email]);
+        $raw = "Content-Type: multipart/mixed; boundary=outer\r\n\r\n"
+            ."--outer\r\nContent-Type: multipart/alternative; boundary=alt\r\n\r\n"
+            ."--alt\r\nContent-Type: text/plain; name=notes.txt\r\n{$disposition}\r\nReceipt number 42\r\n"
+            ."--alt\r\nContent-Type: text/html; name=body.html\r\n{$disposition}\r\n<p>Receipt <b>42</b></p>\r\n--alt--\r\n"
+            ."--outer\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=terms.txt\r\n\r\nTerms of sale\r\n--outer--\r\n";
+        self::assertSame(0, $this->deliver($owner->email, $raw));
+        $letter = Message::sole();
+        $manifest = $letter->attachments;
+        $state = DB::table('mailbox_inbox_states')->where('email_id', $letter->email_id)->first();
+        if ($archived) {
+            $letter->update(['body_text' => null, 'mime_may_have_preview' => false, 'mime_body_version' => null]);
+            $cacheKey = 'mail-preview:v1:'.$letter->id.':'.$letter->raw_sha256.':'.hash('sha256', config('app.key'));
+            cache()->put($cacheKey, [null, []], 1800);
+        }
+        $this->actingAs($owner);
+        $api = $this->getJson("/api/messages/$letter->id")->assertOk()
+            ->assertJsonPath('data.body_text', 'Receipt number 42')
+            ->assertJsonPath('data.alternative_text', 'Receipt number 42')
+            ->assertJsonPath('data.html_preview', fn ($html) => is_string($html) && str_contains($html, 'Receipt <b>42</b>'))
+            ->assertJsonCount(1, 'data.attachments')->assertJsonPath('data.attachments.0.filename', 'terms.txt');
+        self::assertSame('Terms of sale', $this->get($api->json('data.attachments.0.url'))->assertOk()->streamedContent());
+        $this->getJson("/admin/messages/$letter->id")->assertOk()
+            ->assertJsonPath('letter.body_text', 'Receipt number 42')
+            ->assertJsonPath('letter.html_preview', fn ($html) => is_string($html) && str_contains($html, 'Receipt <b>42</b>'));
+        $updated = $letter->fresh();
+        self::assertSame('Receipt number 42', $updated->body_text);
+        self::assertTrue($updated->mime_may_have_preview);
+        self::assertSame($manifest, $updated->attachments);
+        self::assertSame($letter->archive_publication, $updated->archive_publication);
+        self::assertEquals($state, DB::table('mailbox_inbox_states')->where('email_id', $letter->email_id)->first());
+    }
+
+    public static function namedAlternativeDeliveries(): array
+    {
+        return ['new delivery' => [false, "Content-Disposition: inline\r\n"], 'previously archived' => [true, "Content-Disposition: inline\r\n"],
+            'sole representations without a disposition' => [false, '']];
+    }
+
     public function test_readers_exclude_named_text_files_from_older_stored_bodies_when_the_original_is_available(): void
     {
         $this->withoutVite();
@@ -342,10 +385,14 @@ class MailDeliveryTest extends TestCase
         $letter = Message::sole();
         $stored = "See notes.\nYour code: 123456";
         $file = Arr::only($letter->attachments[0], ['filename', 'mime', 'path', 'size']);
-        $letter->update(['body_text' => $stored, 'attachments' => [$file]]);
+        $letter->update(['body_text' => $stored, 'mime_body_version' => 0, 'attachments' => [$file]]);
         $disk = Storage::disk('local');
         $disk->delete($letter->raw_path);
         self::assertSame($stored, $letter->fresh()->readableBody());
+        self::assertSame(0, $letter->fresh()->mime_body_version);
+        $disk->put($letter->raw_path, str_replace('See notes.', 'Bad bytes.', $raw));
+        self::assertSame($stored, $letter->fresh()->readableBody());
+        self::assertSame(0, $letter->fresh()->mime_body_version);
         $disk->put($letter->raw_path, $raw);
         $this->actingAs($owner);
         foreach (['api' => 'data', 'admin' => 'letter'] as $scope => $key) {
@@ -354,7 +401,7 @@ class MailDeliveryTest extends TestCase
         $disk->delete($letter->raw_path);
         self::assertSame('See notes.', $letter->fresh()->readableBody());
         $this->travel(31)->minutes();
-        self::assertSame($stored, $letter->fresh()->readableBody());
+        self::assertSame('See notes.', $letter->fresh()->readableBody());
     }
 
     public function test_readers_reuse_the_verified_mime_preview_and_its_original_plain_alternative(): void

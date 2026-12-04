@@ -20,9 +20,9 @@ final class ForwardingRequests
 {
     public static function availability(Message $message): array
     {
-        $enabled = (bool) config('forwarding.manual_enabled');
+        $reason = config('forwarding.manual_enabled') ? ($message->forwarding_context['blocked_reason'] ?? null) : 'mode_disabled';
 
-        return ['available' => $enabled, 'reason' => $enabled ? null : 'mode_disabled',
+        return ['available' => $reason === null, 'reason' => $reason,
             'content' => $message->hasOriginal() ? 'original' : 'archive'];
     }
 
@@ -39,10 +39,13 @@ final class ForwardingRequests
 
                 return $existing;
             }
-            if (! config('forwarding.manual_enabled')) {
-                throw new HttpResponseException(response()->json(['code' => 'mode_disabled', 'message' => 'Ручная пересылка отключена.'], 422));
+            $availability = self::availability($message);
+            if (! $availability['available']) {
+                $reason = $availability['reason'];
+                throw new HttpResponseException(response()->json(['code' => $reason,
+                    'message' => $reason === 'mode_disabled' ? 'Ручная пересылка отключена.' : 'Проверка входящей почты запретила пересылку этого письма.'], 422));
             }
-            $bytes = $message->hasOriginal() ? $message->raw_size
+            $bytes = $availability['content'] === 'original' ? $message->raw_size
                 : strlen((string) $message->body_text) + strlen((string) $message->body_html)
                     + array_sum(array_column($message->attachments ?? [], 'size'));
             if (! ForwardingQuota::reserve('manual', $user->id, $destination, $bytes)) {

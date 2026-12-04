@@ -38,8 +38,10 @@ class MessageMissing extends Error {
 
 class RateLimited extends Error {
     retryDelay: number | null
-    constructor(retryAfter: string | null) {
+    code?: string
+    constructor(retryAfter: string | null, code?: string) {
         super('Слишком много запросов. Повторите позже.')
+        this.code = code
         const delay = retryAfter && /^\d+$/.test(retryAfter)
             ? Number(retryAfter) * 1000 : Date.parse(retryAfter ?? '') - Date.now()
         this.retryDelay = Number.isFinite(delay) && delay <= 2_147_483_647 ? Math.max(0, delay) : null
@@ -73,7 +75,7 @@ async function checkResponse(response: Response) {
                 ?? 'Проверьте доступные домены и форматы.', body?.options)
         case 429:
             if (body?.code === 'guest_issuance_quota_exceeded') throw new IssuanceQuotaExceeded()
-            throw new RateLimited(response.headers.get('Retry-After'))
+            throw new RateLimited(response.headers.get('Retry-After'), body?.code)
         case 503:
             switch (body?.code) {
                 case 'guest_issuance_paused': throw new IssuancePaused()
@@ -188,7 +190,8 @@ export const useEmailStore = defineStore('email', () => {
         if (signal.aborted) throw signal.reason
         if (response.status === 401) {
             const revoked = new SocketError('access_revoked')
-            if (version === revision && box === mailbox.value?.id) revoke(revoked)
+            // A rejected rotation advances the list revision while the current letter request remains valid.
+            if (box === mailbox.value?.id && (version === revision || signal === detailRequest?.signal)) revoke(revoked)
             throw revoked
         }
         if (version === revision && (path === '/api/email' || path === '/api/emails')) {
@@ -668,7 +671,6 @@ export const useEmailStore = defineStore('email', () => {
         rotating.value = true
         const version = ++revision
         pendingRotation = { version, originalId }
-        closeMessage()
         rotationError.value = ''
         error.value = ''
         try {
@@ -693,6 +695,11 @@ export const useEmailStore = defineStore('email', () => {
                     return cause.message
                 }
                 if (cause instanceof CandidatesExhausted) return cause.message
+                if (cause instanceof IssuancePaused || cause instanceof IssuanceQuotaExceeded
+                    || (cause instanceof RateLimited && cause.code === 'action_rate_limited')) {
+                    rotationError.value = cause.message
+                    return
+                }
             }
             clear()
             await loadCurrent(version)
