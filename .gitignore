@@ -19,6 +19,7 @@ CLAUDE.md
 /.claude/
 /audit-context/
 /docs/
+/nginx/
 /auth.json
 /node_modules
 /test-results

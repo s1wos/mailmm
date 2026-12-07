@@ -1252,13 +1252,19 @@ test('the admin exemption follows login and logout in another tab', async ({ con
     expect(trace.sent.filter(f => f.reason === 'manual')).toHaveLength(3)
 })
 
-test('WSS stays idle for 65 seconds and catches up after Reverb restarts', async ({ browser, stack, tlsUrl }) => {
+test('WSS stays idle for 65 seconds and catches up after Reverb restarts', async ({ playwright, channel, stack, tlsUrl }) => {
     test.slow()
-    const context = await browser.newContext({ ignoreHTTPSErrors: true })
+    const browser = await playwright.chromium.launch({
+        channel,
+        args: ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1'],
+    })
     try {
-        const page = await context.newPage()
+        const page = await browser.newPage({ ignoreHTTPSErrors: true })
         const trace = await traceMailbox(page)
-        await openRealtimeMailbox(page, tlsUrl)
+        const url = new URL(tlsUrl)
+        expect(url.hostname).toBe('127.0.0.1')
+        url.hostname = 'web.example.test'
+        await openRealtimeMailbox(page, url.origin)
         expect(new URL(trace.sockets[0]).protocol).toBe('wss:')
         expect(trace.received).toContain('mailbox.checked')
         trace.http.length = 0
@@ -1279,7 +1285,7 @@ test('WSS stays idle for 65 seconds and catches up after Reverb restarts', async
         await expect(page.getByText('Автообновление включено', { exact: true })).toBeVisible()
         expect(trace.sockets.length).toBeGreaterThan(1)
     } finally {
-        await context.close()
+        await browser.close()
     }
 })
 

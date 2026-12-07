@@ -20,6 +20,8 @@ export const test = base.extend({
         const env = {
             ...process.env,
             HTTP_BIND: '127.0.0.1:', HTTPS_BIND: '127.0.0.1:', SMTP_BIND: '127.0.0.1:',
+            NGINX_HTTP_CONFIG: './deploy/nginx/http.example.conf',
+            NGINX_TLS_CONFIG: './deploy/nginx/https.example.conf',
             DB_DATABASE: 'mailmm',
             MAILMM_TAG: 'local', MAILBOX_DOMAIN: 'mailmm.test', MX_HOST: 'mx.mailmm.test', MX_PREVIOUS_HOSTS: '',
             MAILBOX_SEARCH_ENABLED: 'true',
@@ -107,7 +109,8 @@ export const test = base.extend({
             `mkdir -p /certificates/live/mailmm
              cd /certificates/live/mailmm
              openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$MX_HOST" \
-                 -addext "subjectAltName=DNS:$MX_HOST,IP:127.0.0.1" -keyout privkey.pem -out fullchain.pem
+                 -addext "subjectAltName=DNS:$MX_HOST,DNS:web.example.test,DNS:mx.example.test,IP:127.0.0.1" -keyout privkey.pem -out fullchain.pem
+             ln -s mailmm /certificates/live/web.example.test
              cat fullchain.pem`])
         await use({ compose, ca })
     }, { scope: 'worker' }],

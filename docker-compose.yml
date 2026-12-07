@@ -231,6 +231,12 @@ services:
         condition: service_healthy
     volumes:
       - challenges:/var/www/acme:ro
+      - type: bind
+        source: ${NGINX_HTTP_CONFIG:-./deploy/nginx/http.example.conf}
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "${HTTP_BIND:-127.0.0.1:8080}:80"
 

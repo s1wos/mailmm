@@ -23,6 +23,7 @@ storage/framework/views/*
 storage/framework/cache/data/*
 bootstrap/cache/*.php
 docs
+nginx
 audit-context
 **/*.md
 .phpunit.cache

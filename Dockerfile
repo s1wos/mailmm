@@ -40,11 +40,10 @@ COPY deploy/postfix/start.sh /usr/local/bin/mailmm-postfix
 ENTRYPOINT ["sh", "/usr/local/bin/mailmm-postfix"]
 
 FROM nginx:stable-alpine AS web
-COPY nginx/nginx.conf /etc/nginx/nginx.conf
-COPY nginx/conf.d/default.conf /etc/nginx/conf.d/default.conf
-COPY nginx/upstreams.conf /etc/nginx/conf.d/mailmm-upstreams.conf
-COPY nginx/mailmm-locations.conf /etc/nginx/mailmm/locations.conf
-COPY nginx/https.conf /etc/nginx/mailmm/https.conf
+COPY deploy/nginx/nginx.conf /etc/nginx/nginx.conf
+COPY deploy/nginx/http.example.conf /etc/nginx/conf.d/default.conf
+COPY deploy/nginx/upstreams.conf /etc/nginx/conf.d/mailmm-upstreams.conf
+COPY deploy/nginx/locations.conf /etc/nginx/mailmm/locations.conf
 COPY --from=runtime /var/www/public /var/www/public
 
 FROM runtime AS app
