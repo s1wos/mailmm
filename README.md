@@ -82,6 +82,9 @@ Open the [local inbox](http://localhost:8080/). To test mail delivery, send a me
 - [x] Custom domain support
 - [x] Email forwarding
 - [ ] Route web traffic through Cloudflare to protect the origin server's IP address
+- [ ] Add multilingual support for the interface
+- [ ] Blur domain names in the interface to reduce accidental exposure
+- [ ] Explore further automation for custom domain setup (implementation undecided)
 
 ## License
 
