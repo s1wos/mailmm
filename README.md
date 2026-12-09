@@ -81,6 +81,7 @@ Open the [local inbox](http://localhost:8080/). To test mail delivery, send a me
 - [x] Dockerized deployment
 - [x] Custom domain support
 - [x] Email forwarding
+- [ ] Route web traffic through Cloudflare to protect the origin server's IP address
 
 ## License
 
