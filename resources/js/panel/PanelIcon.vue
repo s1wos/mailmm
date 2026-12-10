@@ -1,6 +1,6 @@
 <script lang="ts">
 import {
-    Archive, ArrowLeft, ArrowRight, ArrowUpRight, AtSign, CalendarDays, Check, CircleHelp, Download,
+    Archive, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Check, CircleHelp, Download,
     Inbox, Infinity as InfinityIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Mail, Mails,
     Menu, Paperclip, Plus, Search, Settings2, ShieldCheck, Timer, TriangleAlert, UserRound,
 } from '@lucide/vue'
@@ -11,7 +11,6 @@ const icons = {
     'arrow-left': ArrowLeft,
     'arrow-right': ArrowRight,
     'arrow-up-right': ArrowUpRight,
-    'at-sign': AtSign,
     'calendar-days': CalendarDays,
     check: Check,
     'circle-help': CircleHelp,

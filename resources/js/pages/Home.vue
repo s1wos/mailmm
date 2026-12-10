@@ -66,7 +66,7 @@ function openMessage(id: number) {
     return guard.run('open:' + id, 1000, () => {
         const entry = history.state
         if (router.currentRoute.value.fullPath === '/#reader') {
-            // After rotation the wide list can select another letter in this reader entry.
+            // After the screen rotates, the wide list can select another letter in this reader entry.
             if (entry.messageId !== id) return router.replace({ path: '/', hash: '#reader', force: true, state: { messageId: id } })
             return
         }

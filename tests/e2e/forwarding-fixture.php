@@ -2,7 +2,7 @@
 
 use ZBateson\MailMimeParser\MailMimeParser;
 
-// Only this deterministic scanner response is substituted. Postfix, queue and SMTP transports run normally.
+// This fixture answers scanner requests and captures outgoing SMTP submissions. Postfix and the forwarding queue run normally.
 if (PHP_SAPI === 'cli-server') {
     header('Content-Type: application/json');
     $valid = $_SERVER['REQUEST_METHOD'] === 'POST' && $_SERVER['REQUEST_URI'] === '/checkv2'

@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { expect } from '@playwright/test'
-import { openRealtimeMailbox, test } from './stack.mjs'
+import { login, openRealtimeMailbox, test } from './stack.mjs'
 
 test.use({
     forwardingEnabled: true,
@@ -9,14 +9,6 @@ test.use({
 })
 
 const phoneViewports = [[320, 740], [390, 844], [844, 390], [390, 844]]
-
-async function signIn(page, url, email, password) {
-    await page.goto(url + '/admin/login')
-    await page.getByLabel('Электронная почта').fill(email)
-    await page.getByLabel('Пароль').fill(password)
-    await page.getByRole('button', { name: 'Войти' }).click()
-    await expect(page.getByRole('link', { name: 'Открыть почту' }).first()).toBeVisible({ timeout: 15_000 })
-}
 
 async function expectFormFits(form) {
     const layout = await form.evaluate(element => {
@@ -44,7 +36,7 @@ async function expectFormFits(form) {
 
 test('a verified rule and a manual share deliver the original HTML and files to one chosen recipient', async ({ page, browser, stack }) => {
     test.setTimeout(160_000)
-    await signIn(page, stack.url, stack.admin.email, stack.admin.password)
+    await login(page, stack.url, stack.admin)
     await page.goto(stack.url + '/admin/mailboxes')
     await page.getByLabel('Имя до @').fill('forward-owner'.padEnd(64, 'x'))
     await page.getByRole('button', { name: 'Создать ящик' }).click()
@@ -54,7 +46,7 @@ test('a verified rule and a manual share deliver the original HTML and files to 
     const context = await browser.newContext()
     try {
         const owner = await context.newPage()
-        await signIn(owner, stack.url, email, password)
+        await login(owner, stack.url, { email, password })
         await openRealtimeMailbox(owner, stack.url)
         await owner.getByRole('link', { name: 'Автопересылка' }).click()
         await expect(owner).toHaveURL(stack.url + '/admin#auto-forwarding')
@@ -161,7 +153,7 @@ test('a message archived before originals were saved can be forwarded with its t
         VALUES (:'recipient', :'key', 'shop@archive.test', :'subject', 'Saved invoice text', :'files'::json, now())`,
         ['-v', 'recipient=' + recipient, '-v', 'key=' + key, '-v', 'subject=' + subject, '-v', 'files=' + JSON.stringify(files)])
 
-    await signIn(page, stack.url, stack.admin.email, stack.admin.password)
+    await login(page, stack.url, stack.admin)
     await page.goto(stack.url + '/admin/archive')
     await page.getByRole('link', { name: new RegExp(subject) }).click()
     await page.getByRole('button', { name: 'Переслать' }).click()
@@ -186,8 +178,8 @@ test('PostgreSQL admits only one of two users competing for the last hourly forw
     const context = await browser.newContext()
     try {
         const otherPage = await context.newPage()
-        await signIn(page, stack.url, stack.admin.email, stack.admin.password)
-        await signIn(otherPage, stack.url, other.email, other.password)
+        await login(page, stack.url, stack.admin)
+        await login(otherPage, stack.url, other)
         const token = async actor => {
             const cookie = (await actor.context().cookies(stack.url)).find(item => item.name === 'XSRF-TOKEN')
             expect(cookie).toBeDefined()

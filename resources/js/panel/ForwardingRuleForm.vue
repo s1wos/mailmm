@@ -121,7 +121,7 @@ async function save(event: SubmitEvent, method: string) {
                     <label for="forward-code">Код из письма</label>
                     <input id="forward-code" ref="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"
                         required :readonly="state.pending" :aria-invalid="!!state.fields.code">
-                    <p v-if="rule.code_expires_at" class="hint">Код действует до
+                    <p class="hint">Код действует до
                         <time :datetime="rule.code_expires_at">{{ formatTimestamp(rule.code_expires_at) }} UTC</time>.
                     </p>
                 </div>

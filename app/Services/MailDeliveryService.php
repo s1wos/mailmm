@@ -8,7 +8,6 @@ use App\Exceptions\ForwardingCheckFailed;
 use App\Models\Email;
 use App\Models\MailboxForwardingRule;
 use App\Models\Message;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -34,15 +33,12 @@ class MailDeliveryService
         $parsed = $this->parser->parse($raw);
         $files = [];
         foreach ($parsed->attachments as $i => $attachment) {
-            $file = [
-                ...Arr::only($attachment, ['filename', 'mime']),
+            $files[] = [
+                'filename' => $attachment['filename'],
+                'mime' => $attachment['mime'],
                 'path' => 'mail/'.substr($key, 0, 2).'/'.$key.'-'.$i,
                 'size' => strlen($attachment['content']),
             ];
-            if (in_array($attachment['mime'], MailParserService::TEXT_MIME_TYPES, true)) {
-                $file['body_text_checked'] = true;
-            }
-            $files[] = $file;
         }
 
         $content = [

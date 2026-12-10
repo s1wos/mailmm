@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import type { ForwardAvailability } from '../model/types'
 import { describeForwardError, manualForwardBlockMessage, newForwardId, readPendingForward, savePendingForward } from './forwarding'
 import { formatTimestamp } from './format'
-import { PanelHttpError, panelRequest } from './http'
+import { PanelHttpError, panelRequestWithTimeout } from './http'
 import type { MailForward } from './types'
 
 const props = defineProps<{
@@ -95,12 +95,12 @@ async function send() {
     try {
         const payload = draft.value ?? { to: target, request_id: newForwardId() }
         setDraft(payload)
-        const { forward } = await panelRequest<{ forward: MailForward }>(path, {
+        const { forward } = await panelRequestWithTimeout<{ forward: MailForward }>(path, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Panel-User': String(props.userId) },
             body: JSON.stringify(payload),
-            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(20_000)]),
-        })
+            signal: lifetime.signal,
+        }, 20_000)
         if (lifetime.signal.aborted || denied.value) return
         setDraft(null)
         const entry = latest(forward, forwards.value.find(item => item.id === forward.id))
@@ -144,10 +144,10 @@ async function refreshStatuses() {
     polling = true
     pollError.value = ''
     try {
-        const result = await panelRequest<{ forwards: MailForward[] }>(path + '?' + query, {
+        const result = await panelRequestWithTimeout<{ forwards: MailForward[] }>(path + '?' + query, {
             headers: { 'X-Panel-User': String(props.userId) },
-            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]),
-        })
+            signal: lifetime.signal,
+        }, 15_000)
         if (lifetime.signal.aborted || denied.value) return
         const updated = new Map(result.forwards.map(item => [item.id, item]))
         forwards.value = forwards.value.flatMap(item => {

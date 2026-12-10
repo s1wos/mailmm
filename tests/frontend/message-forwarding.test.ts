@@ -210,7 +210,10 @@ test('a lost POST response keeps its UUID across a reload and only the initiatin
     assert.doesNotMatch(await recovered.html(), /id="forward"|name="to"/)
 })
 
-test('a new forward checks status immediately and returns to normal polling after a short window', async t => {
+test('a new forward is sent and polled without AbortSignal.any', async t => {
+    const nativeAny = AbortSignal.any
+    Object.defineProperty(AbortSignal, 'any', { value: undefined })
+    t.after(() => Object.defineProperty(AbortSignal, 'any', { value: nativeAny }))
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
     const requests: string[] = []
     t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {

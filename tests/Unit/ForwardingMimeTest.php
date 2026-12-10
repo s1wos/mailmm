@@ -132,12 +132,16 @@ class ForwardingMimeTest extends TestCase
 
     public function test_invalid_originals_are_refused_before_smtp(): void
     {
-        foreach (['Bcc: hidden@private.test', 'Resent-Bcc: hidden@private.test', 'From: another@example.org'] as $bad) {
+        foreach ([
+            'Bcc: hidden@private.test' => 'hidden_recipient',
+            'Resent-Bcc: hidden@private.test' => 'hidden_recipient',
+            'From: another@example.org' => 'invalid_from',
+        ] as $header => $reason) {
             try {
-                ForwardingMime::automatic($bad."\r\n".$this->original(), self::ID, 'mx.test; none');
-                $this->fail('Expected refusal');
+                ForwardingMime::automatic($header."\r\n".$this->original(), self::ID, 'mx.test; none');
+                $this->fail('Expected refusal for '.$header);
             } catch (ForwardingFailure $failure) {
-                $this->assertContains($failure->getMessage(), ['hidden_recipient', 'invalid_from']);
+                $this->assertSame($reason, $failure->getMessage(), $header);
             }
         }
     }

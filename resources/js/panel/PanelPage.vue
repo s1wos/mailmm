@@ -333,7 +333,7 @@ function goToLastPage(data: PanelPageData) {
 async function refreshList() {
     const screen = page.value?.screen
     if (adminArchive.value && archiveSearch.dirty) {
-        // Re-read the totals if the administrator returns to this list after an expiry.
+        // Mark the list stale so clearing the search draft refreshes the totals.
         displayedPath.value = ''
         return
     }

@@ -174,7 +174,7 @@ final class PanelArchivePage
 
         $window = (clone $query)->select(['id', 'recipient', 'from', 'from_name', 'subject', 'received_at', 'inbox_revision']);
         if ($countPrefixMatches) {
-            // The exact prefix predicate can be expensive even for the first 26 ordered rows.
+            // Reuse the prefix matches for the page and its summary.
             $window->selectRaw('count(*) over () as match_total, min(received_at) over () as oldest_match, max(id) over () as largest_match_id')
                 ->withCasts(['oldest_match' => 'datetime']);
         }
@@ -184,7 +184,6 @@ final class PanelArchivePage
         } elseif ($page > 1) {
             $window->offset(($page - 1) * self::PER_PAGE);
         }
-        // The first page always starts at the newest row.
         $direction = $backward && $page > 1 ? 'asc' : 'desc';
 
         return $window->orderBy('received_at', $direction)->orderBy('id', $direction)->limit(self::PER_PAGE + 1)->get();

@@ -39,12 +39,12 @@ test('help and about have the same workspace bounds as the inbox', async ({ page
     }
 })
 
-test('empty inbox uses the desktop viewport at normal and reduced zoom', async ({ page, stack }) => {
+test('empty inbox fits both standard and expanded desktop viewports', async ({ page, stack }) => {
     await openRealtimeMailbox(page, stack.url)
     await expect(page.getByText('Писем пока нет')).toBeVisible()
     await page.evaluate(() => document.fonts.ready)
 
-    // At 50% browser zoom, the same window exposes twice as many CSS pixels on each axis.
+    // Doubling the CSS viewport dimensions models the layout at 50% browser zoom.
     for (const viewport of [{ width: 1536, height: 736 }, { width: 3072, height: 1472 }]) {
         await page.setViewportSize(viewport)
         const geometry = await page.locator('.mail-section').evaluate(inbox => {
@@ -69,7 +69,7 @@ test('empty inbox uses the desktop viewport at normal and reduced zoom', async (
     await expect(page.locator('.mail-status')).toBeInViewport({ ratio: 1 })
 })
 
-test('zooming out shows more inbox rows while the remaining rows can be scrolled into view', async ({ page, stack }) => {
+test('a larger viewport shows more inbox rows and the remaining rows scroll into view', async ({ page, stack }) => {
     await page.setViewportSize({ width: 1536, height: 736 })
     await openRealtimeMailbox(page, stack.url)
     const address = await page.locator('.address-value').textContent()

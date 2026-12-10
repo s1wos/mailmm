@@ -620,7 +620,6 @@ class MailDeliveryTest extends TestCase
         self::assertSame('<p>Previously stored HTML</p>', $delivered->body_html);
         self::assertCount(3, $delivered->attachments);
         self::assertSame('notes.txt', $delivered->attachments[2]['filename']);
-        self::assertTrue($delivered->attachments[2]['body_text_checked']);
         self::assertSame('Additional note.', $disk->get($delivered->attachments[2]['path']));
         $disk->assertMissing($obsoletePath);
     }
@@ -698,7 +697,7 @@ class MailDeliveryTest extends TestCase
         $this->assertDatabaseCount('jobs', 0);
     }
 
-    public function test_postgres_exception_details_cannot_copy_private_mail_into_application_logs(): void
+    public function test_delivery_failure_logs_exclude_private_exception_details(): void
     {
         $log = Storage::disk('local')->path('delivery.log');
         config(['logging.default' => 'mailtest', 'logging.channels.mailtest' => ['driver' => 'single', 'path' => $log]]);

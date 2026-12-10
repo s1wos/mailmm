@@ -1,9 +1,9 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/laravel",
+    "name": "s1wos/mailmm",
     "type": "project",
-    "description": "The skeleton application for the Laravel framework.",
-    "keywords": ["laravel", "framework"],
+    "description": "Disposable email service.",
+    "keywords": ["email", "temporary-email", "laravel"],
     "license": "MIT",
     "require": {
         "php": "^8.4",

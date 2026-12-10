@@ -65,3 +65,23 @@ export async function panelRequest<T>(
     }
     throw new PanelHttpError(response.status, messages[response.status] ?? 'Не удалось выполнить запрос. Повторите позже.', data?.errors, data?.domains, data?.code)
 }
+
+export async function panelRequestWithTimeout<T>(path: string, options: RequestInit & { signal: AbortSignal }, timeout: number): Promise<T> {
+    const lifetime = options.signal
+    if (typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function') {
+        const signal = AbortSignal.any([lifetime, AbortSignal.timeout(timeout)])
+        return panelRequest<T>(path, { ...options, signal })
+    }
+    if (lifetime.aborted) throw lifetime.reason
+
+    const controller = new AbortController()
+    const abort = () => controller.abort(lifetime.reason)
+    lifetime.addEventListener('abort', abort, { once: true })
+    const timer = setTimeout(() => controller.abort(new DOMException('The request timed out.', 'TimeoutError')), timeout)
+    try {
+        return await panelRequest<T>(path, { ...options, signal: controller.signal })
+    } finally {
+        clearTimeout(timer)
+        lifetime.removeEventListener('abort', abort)
+    }
+}

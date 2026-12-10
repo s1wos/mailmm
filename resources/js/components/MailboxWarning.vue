@@ -1,20 +1,16 @@
 <script setup lang="ts">
 import { onMounted, ref, watch, watchEffect } from 'vue'
 import { TriangleAlert, X } from '@lucide/vue'
-import { useActionGuard } from '../useActionGuard'
-import { useEmailStore } from '../stores/emailStore'
 
 const props = defineProps<{ message: string }>()
 const emit = defineEmits<{ dismiss: [] }>()
-const store = useEmailStore()
-const actions = useActionGuard(() => store.isAdmin)
 const dismissed = ref(false)
-watch(() => props.message, () => { actions.reset(); dismissed.value = false })
+watch(() => props.message, () => { dismissed.value = false })
+
 function dismiss() {
-    actions.run('dismiss', 300, () => {
-        dismissed.value = true
-        emit('dismiss')
-    })
+    if (dismissed.value) return
+    dismissed.value = true
+    emit('dismiss')
 }
 
 onMounted(() => {

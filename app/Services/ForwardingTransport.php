@@ -17,7 +17,7 @@ class ForwardingTransport
     public function send(string $profile, RawMessage $message, string $destination, string $reversePath): void
     {
         $wire = $message->toString();
-        if (strlen($wire) > (int) config('forwarding.max_bytes', 33554432)) {
+        if (strlen($wire) > (int) config('forwarding.max_bytes')) {
             throw new ForwardingFailure('message_too_large');
         }
         if (preg_match('/\x00|(?<!\r)\n|\r(?!\n)|(?:\A|\n)[^\r\n]{999}/', $wire) || ! str_ends_with($wire, "\r\n")) {

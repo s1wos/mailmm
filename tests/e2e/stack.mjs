@@ -141,6 +141,14 @@ export const test = base.extend({
 
 test.beforeEach(async ({ stack }) => { stack.resetTestData() })
 
+export async function login(page, url, { email, password }) {
+    await page.goto(url + '/admin/login')
+    await page.getByLabel('Электронная почта').fill(email)
+    await page.getByLabel('Пароль').fill(password)
+    await page.getByRole('button', { name: 'Войти' }).click()
+    await expect(page.getByRole('link', { name: 'Открыть почту' }).first()).toBeVisible({ timeout: 15_000 })
+}
+
 export async function openRealtimeMailbox(page, url) {
     await page.goto(url)
     await expectRealtimeMailbox(page)

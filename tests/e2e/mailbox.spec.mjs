@@ -4,7 +4,7 @@ import { get } from 'node:http'
 import { buffer } from 'node:stream/consumers'
 import { gunzipSync } from 'node:zlib'
 import { expect } from '@playwright/test'
-import { expectRealtimeMailbox, openRealtimeMailbox, test } from './stack.mjs'
+import { expectRealtimeMailbox, login, openRealtimeMailbox, test } from './stack.mjs'
 
 test.use({
     channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
@@ -73,14 +73,6 @@ async function traceMailbox(page, { holdDelivery = false, holdRevocation = false
     })
     return { sent, received, http, sockets, releaseRevocation: () => releaseRevocation(),
         withholdNextConfirmation: () => { dropNextConfirmation = true } }
-}
-
-async function login(page, url, credentials) {
-    await page.goto(url + '/admin/login')
-    await page.getByLabel('Электронная почта').fill(credentials.email)
-    await page.getByLabel('Пароль').fill(credentials.password)
-    await page.getByRole('button', { name: 'Войти' }).click()
-    await expect(page.getByRole('link', { name: 'Открыть почту' }).first()).toBeVisible({ timeout: 15_000 })
 }
 
 test('client navigation keeps public page metadata in sync with direct visits and clears it in the panel', async ({ page, browser, stack }) => {

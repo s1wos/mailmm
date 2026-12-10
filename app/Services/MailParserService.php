@@ -14,7 +14,7 @@ use ZBateson\MailMimeParser\Message\IMimePart;
 
 class MailParserService
 {
-    public const TEXT_MIME_TYPES = ['text/plain', 'text/html'];
+    private const TEXT_MIME_TYPES = ['text/plain', 'text/html'];
 
     private const BITMAP_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
@@ -172,7 +172,7 @@ class MailParserService
         return $hasHtml ? $markup : null;
     }
 
-    // Check only MIME headers so text and attachments do not need rendering at intake.
+    // Use MIME headers to check for a possible preview without rendering it at intake.
     private function mayHavePreview(IMessagePart $part, bool $relatedRoot = false): bool
     {
         $type = $this->previewType($part, $relatedRoot);

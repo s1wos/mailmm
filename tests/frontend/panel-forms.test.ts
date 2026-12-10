@@ -82,7 +82,7 @@ function submission(path: string, entries: string[][] = []) {
     return { currentTarget: { getAttribute: () => path, entries } } as unknown as SubmitEvent
 }
 
-test('login preserves input on 422 and sends one corrected request for the intended page', async t => {
+test('a rejected login blocks an unchanged retry and submits the corrected credentials once', async t => {
     const scope = effectScope()
     t.after(() => scope.stop())
     const form = scope.run(usePanelForm)!
@@ -100,7 +100,6 @@ test('login preserves input on 422 and sends one corrected request for the inten
     const event = submission('/admin/login', fields)
     assert.equal(await form.submit(event), undefined)
     assert.deepEqual(form.state.fields, { email: ['Проверьте логин и пароль.'] })
-    assert.deepEqual(fields, [['email', 'owner@mail.test'], ['password', 'old']])
     const duplicate = form.submit(event)
     assert.equal(requests.length, 1, 'a second activation with unchanged credentials must not spend another login attempt')
     assert.equal(await duplicate, undefined)

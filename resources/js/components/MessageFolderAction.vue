@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { LoaderCircle, RefreshCw } from '@lucide/vue'
 import { MoveToInbox, TrashCan } from './folderIcons'
 import type { MailFolder } from '../model/types'
-import { panelRequest } from '../panel/http'
+import { panelRequestWithTimeout } from '../panel/http'
 
 const props = defineProps<{
     id: number
@@ -49,12 +49,12 @@ async function submit() {
     try {
         if (!needsRefresh.value) {
             try {
-                await panelRequest('/api/messages/' + props.id + '/trash', {
+                await panelRequestWithTimeout('/api/messages/' + props.id + '/trash', {
                     method: original === 'inbox' ? 'PUT' : 'DELETE',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ expected_reset_revision: props.revision }),
-                    signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]),
-                })
+                    signal: lifetime.signal,
+                }, 15_000)
             } catch { failed = true }
         }
         if (lifetime.signal.aborted) return

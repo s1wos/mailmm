@@ -49,7 +49,7 @@ function restoreRow(anchor: InboxAnchor, page: RenderedPage) {
     const list = row.closest<HTMLElement>('.letter-list')
     if (list && list.scrollHeight > list.clientHeight) {
         list.scrollTop = anchor.listTop
-        // After rotation the target may lie outside the scrollable pane. Keep the row
+        // After the screen rotates, the target may lie outside the scrollable pane. Keep the row
         // inside the pane first, then move the document by the remaining distance.
         const bounds = list.getBoundingClientRect()
         const rect = row.getBoundingClientRect()

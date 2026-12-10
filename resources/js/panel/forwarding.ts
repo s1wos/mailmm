@@ -56,6 +56,7 @@ interface PendingForward {
 const draftPrefix = 'mailmm:pending-forward:'
 const draftKey = (userId: number, messageId: number) => draftPrefix + userId + ':' + messageId
 
+// The open form retains the request ID when session storage is unavailable.
 export function readPendingForward(userId: number, messageId: number): PendingForward | null {
     try {
         const raw = window.sessionStorage.getItem(draftKey(userId, messageId))
@@ -63,7 +64,7 @@ export function readPendingForward(userId: number, messageId: number): PendingFo
             const draft = JSON.parse(raw)
             if (typeof draft?.to === 'string' && typeof draft.request_id === 'string') return draft
         }
-    } catch { /* Browser storage can be unavailable. The open form still tracks the request. */ }
+    } catch {}
     return null
 }
 
@@ -72,7 +73,7 @@ export function savePendingForward(userId: number, messageId: number, draft: Pen
         const key = draftKey(userId, messageId)
         if (draft) window.sessionStorage.setItem(key, JSON.stringify(draft))
         else window.sessionStorage.removeItem(key)
-    } catch { /* Keep the key in the open form when storage is unavailable. */ }
+    } catch {}
 }
 
 export function clearForwardDrafts(userId: number) {
@@ -83,7 +84,7 @@ export function clearForwardDrafts(userId: number) {
             const key = storage.key(index)
             if (key?.startsWith(prefix)) storage.removeItem(key)
         }
-    } catch { /* No accessible drafts. */ }
+    } catch {}
 }
 
 export function newForwardId() {

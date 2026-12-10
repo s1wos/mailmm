@@ -92,7 +92,7 @@ class ForwardingDelivery
         if (! $message->raw_path || ! $message->raw_sha256 || $message->raw_size === null) {
             return null;
         }
-        if ($message->raw_size > (int) config('forwarding.max_bytes', 33554432)) {
+        if ($message->raw_size > (int) config('forwarding.max_bytes')) {
             throw new ForwardingFailure('message_too_large');
         }
         try {
