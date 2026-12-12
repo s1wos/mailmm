@@ -146,7 +146,7 @@ class MailParserService
     }
 
     /**
-     * @param resource|string $original
+     * @param  resource|string  $original
      * @return array{body_text: ?string, mime_may_have_preview: bool}
      */
     public function originalBody(mixed $original): array
@@ -334,14 +334,14 @@ class MailParserService
 
     private function hasSeparateFilename(IMessagePart $part, bool $relatedRoot): bool
     {
-        if ($relatedRoot || ($part->getFilename() ?? '') === '') {
-            return false;
-        }
         $parent = $part->getParent();
-        if ($parent?->getContentType() === 'multipart/signed' && $parent->getChild(0) === $part) {
+        if ($parent === null || $relatedRoot || ($part->getFilename() ?? '') === '') {
             return false;
         }
-        if ($parent?->getContentType() !== 'multipart/alternative') {
+        if ($parent->getContentType() === 'multipart/signed' && $parent->getChild(0) === $part) {
+            return false;
+        }
+        if ($parent->getContentType() !== 'multipart/alternative') {
             return true;
         }
         if ($part->getContentDisposition(null) === 'inline') {
@@ -372,8 +372,7 @@ class MailParserService
         if ($plainOnly && $type === 'multipart/digest') {
             return null;
         }
-        if ($part->getParent() !== null && ($plainOnly || in_array($type, self::TEXT_MIME_TYPES, true))
-            && $this->hasSeparateFilename($part, $relatedRoot)) {
+        if (($plainOnly || in_array($type, self::TEXT_MIME_TYPES, true)) && $this->hasSeparateFilename($part, $relatedRoot)) {
             return null;
         }
         if ($type === 'text/plain') {

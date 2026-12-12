@@ -102,6 +102,21 @@ class MailParserTest extends TestCase
         self::assertSame("Receipt\nOrder details\nItem Amount\nDelivery 12 EUR\nCode: 012345", $mail->bodyText);
     }
 
+    public function test_named_root_html_is_previewed_unless_explicitly_attached(): void
+    {
+        $parser = new MailParserService;
+        $image = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+        $raw = "Content-Type: text/html; charset=UTF-8; name=message.html\r\n"
+            ."Content-Disposition: inline\r\n\r\n<img src=\"$image\">";
+
+        self::assertTrue($parser->parse($raw)->mayHavePreview);
+        self::assertStringContainsString($image, $parser->htmlPreview($raw) ?? '');
+
+        $attached = str_replace('Disposition: inline', 'Disposition: attachment', $raw);
+        self::assertFalse($parser->parse($attached)->mayHavePreview);
+        self::assertNull($parser->htmlPreview($attached));
+    }
+
     public function test_a_named_inline_signed_body_remains_readable_alongside_its_signature(): void
     {
         $raw = "Content-Type: multipart/signed; boundary=s; protocol=\"application/pgp-signature\"\r\n\r\n"

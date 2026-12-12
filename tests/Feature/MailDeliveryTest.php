@@ -396,6 +396,21 @@ class MailDeliveryTest extends TestCase
         self::assertCount(2, $letter->attachments);
     }
 
+    public function test_archived_named_html_body_recovers_from_an_empty_preview(): void
+    {
+        $raw = "Content-Type: text/html; name=message.html\r\nContent-Disposition: inline\r\n\r\n"
+            .'<img src="https://shop.test/receipt.png">';
+        self::assertSame(0, $this->deliver('reader@mail.test', $raw));
+        $letter = Message::sole();
+        $letter->update(['mime_may_have_preview' => false, 'mime_body_version' => 2]);
+        $key = 'mail-preview:v2:'.$letter->id.':'.$letter->raw_sha256.':'.hash('sha256', config('app.key'));
+        cache()->put($key, [null, []], 1800);
+
+        self::assertStringContainsString('/mail-images/'.$letter->id.'/', $letter->htmlPreview() ?? '');
+        self::assertTrue($letter->fresh()->mime_may_have_preview);
+        self::assertSame($raw, Storage::disk('local')->get($letter->raw_path));
+    }
+
     #[DataProvider('namedAlternativeDeliveries')]
     public function test_readers_show_named_alternatives_and_keep_the_downloadable_file(bool $archived, string $disposition): void
     {

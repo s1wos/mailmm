@@ -26,7 +26,7 @@ class Message extends Model
 
     public const RETENTION_DAYS = 365;
 
-    public const MIME_BODY_VERSION = 2;
+    public const MIME_BODY_VERSION = 3;
 
     public const PREVIEW_CACHE_PREFIX = 'mail-preview:';
 
@@ -234,7 +234,7 @@ class Message extends Model
     private function verifiedPreview(mixed $original, callable $proxy, ?array &$plainAlternatives): ?string
     {
         // Bump the version when changing MIME selection, sanitization or generated image URLs.
-        $key = self::PREVIEW_CACHE_PREFIX.'v2:'.$this->id.':'.$this->raw_sha256.':'.hash('sha256', config('app.key'));
+        $key = self::PREVIEW_CACHE_PREFIX.'v3:'.$this->id.':'.$this->raw_sha256.':'.hash('sha256', config('app.key'));
         $cache = self::previewCache();
         $preview = rescue(fn () => $cache?->get($key), report: false);
         if ($preview === null) {
