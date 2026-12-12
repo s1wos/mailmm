@@ -37,6 +37,14 @@ final class ForwardingMime
 
     public static function manual(string $raw, string $id, string $authentication, bool &$authorReplaced = false): RawMessage
     {
+        // Direct imports can use Unix line endings. Normalize the SMTP copy before signing its body.
+        if (! str_contains($raw, "\r") && str_contains($raw, "\n\n")) {
+            $raw = str_replace("\n", "\r\n", $raw);
+            if (! str_ends_with($raw, "\r\n")) {
+                $raw .= "\r\n";
+            }
+        }
+
         return self::redirect($raw, $id, $authentication, 'manual', $authorReplaced);
     }
 

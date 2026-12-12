@@ -15,6 +15,7 @@ use App\Services\ForwardingFeedback;
 use App\Services\ForwardingIngress;
 use App\Services\ForwardingMarker;
 use App\Services\ForwardingTransport;
+use App\Services\MailDeliveryService;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
@@ -136,6 +137,23 @@ class ForwardingDeliveryTest extends TestCase
         $this->assertSame('Shop', $parsed->getHeader('From')->getPersonName());
         $this->assertSame('owner@mailmm.test', $parsed->getHeader('To')->getEmail());
         $this->assertStringContainsString("Authentication-Results: mx.mailmm.test; dkim=pass\r\n", $wire);
+    }
+
+    public function test_manual_forward_of_an_lf_import_normalizes_only_the_smtp_copy(): void
+    {
+        $raw = "From: shop@sender.test\nContent-Type: multipart/mixed; boundary=b\n\n"
+            ."--b\nContent-Type: text/plain\n\nReceipt\n--b\nContent-Type: application/octet-stream\n"
+            ."Content-Disposition: attachment; filename=proof.bin\nContent-Transfer-Encoding: base64\n\nAAoN/w==\n--b--";
+        app(MailDeliveryService::class)->deliver($this->message->recipient, $raw);
+        $this->message = Message::where('raw_sha256', hash('sha256', $raw))->sole();
+
+        $wire = $this->manualWire('auto');
+
+        $this->assertSame($raw, Storage::disk('local')->get($this->message->raw_path));
+        $this->assertStringEndsWith(str_replace("\n", "\r\n", $raw)."\r\n", $wire);
+        $this->assertSame('manual', ForwardingMarker::type($wire));
+        $mail = (new MailMimeParser)->parse($wire, false);
+        $this->assertSame("\0\n\r\xff", (string) $mail->getAttachmentPart(0)->getBinaryContentStream());
     }
 
     public static function evidence(): array
