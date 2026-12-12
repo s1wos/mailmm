@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import SelectField from '../components/SelectField.vue'
 import MailboxCredentials from './MailboxCredentials.vue'
 import PanelAddress from './PanelAddress.vue'
 import { usePanelDomains } from './domainVisibility'
@@ -28,6 +29,13 @@ const createdCredentials = computed(() => props.page.credentials?.resetMailboxId
 const selectedDomain = computed(() => options.value.find(option => option.domain === domain.value))
 const anyWords = computed(() => options.value.some(option => option.formats.includes('words')))
 const supportsWords = computed(() => selectedDomain.value?.formats.includes('words'))
+const domainChoices = computed(() => options.value.map(({ domain }, i) => ({
+    value: domain, label: domainsVisible.value ? domain : 'Домен ' + (i + 1),
+})))
+const formatChoices = computed(() => [
+    { value: 'random', label: 'Буквы и цифры' },
+    ...(anyWords.value ? [{ value: 'words', label: 'Два слова через точку', disabled: !supportsWords.value }] : []),
+])
 
 watch(() => props.page.domains, domains => { options.value = domains })
 watch(options, domains => {
@@ -99,18 +107,14 @@ async function issue(event: SubmitEvent, resetMailboxId?: number) {
                     <input type="hidden" name="request_id" :value="page.request_id">
                     <div>
                         <div class="domain-label">
-                            <label for="mailbox-domain">Домен</label>
+                            <label id="mailbox-domain-label" for="mailbox-domain">Домен</label>
                             <button type="button" class="text-action" aria-controls="mailbox-domain" @click="domainsVisible = !domainsVisible">
                                 {{ domainsVisible ? 'Скрыть названия' : 'Показать названия' }}
                             </button>
                         </div>
-                        <select id="mailbox-domain" v-model="domain" name="domain" required
-                            :aria-invalid="state.fields.domain ? true : undefined" :aria-describedby="state.fields.domain ? 'domain-error' : undefined">
-                            <option v-if="!domain" disabled value="">Выберите домен</option>
-                            <option v-for="(option, index) in options" :key="option.domain" :value="option.domain">
-                                {{ domainsVisible ? option.domain : 'Домен ' + (index + 1) }}
-                            </option>
-                        </select>
+                        <SelectField id="mailbox-domain" v-model="domain" name="domain" required :options="domainChoices"
+                            placeholder="Выберите домен" :aria-invalid="state.fields.domain ? true : undefined"
+                            :aria-describedby="state.fields.domain ? 'domain-error' : undefined" />
                         <p v-if="state.fields.domain" id="domain-error" class="error" role="alert">{{ state.fields.domain[0] }}</p>
                     </div>
                     <div>
@@ -123,12 +127,10 @@ async function issue(event: SubmitEvent, resetMailboxId?: number) {
                         <p v-if="state.fields.local_part" id="address-error" class="error" role="alert">{{ state.fields.local_part[0] }}</p>
                     </div>
                     <div>
-                        <label for="mailbox-format">Формат автоматического имени</label>
-                        <select id="mailbox-format" v-model="format" name="format" :disabled="localPart.length > 0"
-                            :aria-invalid="state.fields.format ? true : undefined" :aria-describedby="state.fields.format ? 'format-error' : undefined">
-                            <option value="random">Буквы и цифры</option>
-                            <option v-if="anyWords" value="words" :disabled="!supportsWords">Два слова через точку</option>
-                        </select>
+                        <label id="mailbox-format-label" for="mailbox-format">Формат автоматического имени</label>
+                        <SelectField id="mailbox-format" v-model="format" name="format" :options="formatChoices"
+                            :disabled="localPart.length > 0" :aria-invalid="state.fields.format ? true : undefined"
+                            :aria-describedby="state.fields.format ? 'format-error' : undefined" />
                         <p v-if="state.fields.format" id="format-error" class="error" role="alert">{{ state.fields.format[0] }}</p>
                     </div>
                     <p v-if="messageFor(createPath)" class="error" role="alert">{{ state.message }}</p>
@@ -144,6 +146,7 @@ async function issue(event: SubmitEvent, resetMailboxId?: number) {
 <style scoped>
 .domain-label { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .25rem; }
 .domain-label button { padding: 0; background: transparent; }
+.domain-label + .mm-select { --mm-option-height: 56px; }
 .create-submit { order: 1; }
 .after-submit { order: 2; }
 </style>

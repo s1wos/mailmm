@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { AtSign, Check, ChevronDown, Clock3, Copy, Forward, Infinity as InfinityIcon, Repeat2, Search, X } from '@lucide/vue'
+import { AtSign, Check, Clock3, Copy, Forward, Infinity as InfinityIcon, Repeat2, Search, X } from '@lucide/vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { addressText as labels } from '../i18n/address'
 import { locale } from '../locale'
@@ -10,6 +10,7 @@ import { useCopyText } from '../useCopyText'
 import type { AddressFormat } from '../model/types'
 import AddressPlane from './AddressPlane.vue'
 import MailboxWarning from './MailboxWarning.vue'
+import SelectField from './SelectField.vue'
 
 const props = defineProps<{ now: number }>()
 const store = useEmailStore()
@@ -17,7 +18,7 @@ const router = useRouter()
 const guard = useActionGuard(() => store.isAdmin)
 const dialog = ref<HTMLDialogElement | null>(null)
 const pressedBackdrop = ref(false)
-const domainSelect = ref<HTMLSelectElement | null>(null)
+const domainSelect = ref<{ focus(): void } | null>(null)
 const domainsDisabled = computed(() => store.optionsLoading || store.rotating || !store.domainOptions.length)
 const cancelButton = ref<HTMLButtonElement | null>(null)
 const preferredDomain = ref('')
@@ -30,6 +31,13 @@ const choiceError = ref('')
 const formats = computed(() => [...new Set(store.domainOptions
     .filter(option => !domain.value || option.domain === domain.value)
     .flatMap(option => option.formats))])
+const domainChoices = computed(() => [
+    { value: '', label: labels.value.randomDomain },
+    ...store.domainOptions.map(({ domain }, i) => ({ value: domain, label: labels.value.domain + ' ' + (i + 1) })),
+])
+const formatChoices = computed(() => formats.value.map(value => ({
+    value, label: value === 'words' ? labels.value.words : labels.value.random,
+})))
 const canConfirm = computed(() => !!store.mailbox?.expires_at && !store.optionsLoading && !store.rotating
     && formats.value.includes(format.value))
 const { textElement: addressText, state: copyState, blocked: copyBlocked, copy: copyAddress } =
@@ -178,7 +186,7 @@ async function confirmRotation() {
         </section>
     </div>
     <dialog v-if="!permanent" ref="dialog" class="modal" aria-labelledby="reset-title" aria-describedby="reset-description"
-        @cancel.prevent="dismissDialog" @pointerdown="pressedBackdrop = isBackdrop($event)"
+        @cancel.prevent="dismissDialog" @pointerdown="pressedBackdrop = isBackdrop($event) && !dialog?.querySelector('[role=listbox]')"
         @click.self="pressedBackdrop && isBackdrop($event) && dismissDialog()">
         <div class="modal-heading">
             <h2 id="reset-title" class="icon-heading">
@@ -193,25 +201,15 @@ async function confirmRotation() {
         <form @submit.prevent="guard.run('rotate', 1000, confirmRotation)">
             <div class="address-field">
                 <div>
-                    <label for="address-domain">{{ labels.domain }}</label>
+                    <label id="address-domain-label" for="address-domain">{{ labels.domain }}</label>
                     <span class="domain-loading" :class="{ 'sizing-label': !store.optionsLoading }" role="status">{{ labels.loadingDomains }}</span>
                 </div>
-                <select id="address-domain" ref="domainSelect" v-model="domain" :disabled="domainsDisabled">
-                    <option value="">{{ labels.randomDomain }}</option>
-                    <option v-for="(option, index) in store.domainOptions" :key="option.domain" :value="option.domain">
-                        {{ labels.domain }} {{ index + 1 }}
-                    </option>
-                </select>
-                <ChevronDown aria-hidden="true" />
+                <SelectField id="address-domain" ref="domainSelect" v-model="domain" :options="domainChoices" :disabled="domainsDisabled" />
             </div>
             <div class="address-field">
-                <label for="address-format">{{ labels.nameFormat }}</label>
-                <select id="address-format" v-model="format" :disabled="store.optionsLoading || store.rotating || !formats.length">
-                    <option v-for="item in formats" :key="item" :value="item">
-                        {{ item === 'words' ? labels.words : labels.random }}
-                    </option>
-                </select>
-                <ChevronDown aria-hidden="true" />
+                <label id="address-format-label" for="address-format">{{ labels.nameFormat }}</label>
+                <SelectField id="address-format" v-model="format" :options="formatChoices"
+                    :disabled="store.optionsLoading || store.rotating || !formats.length" />
             </div>
             <p v-if="format === 'words'" class="address-example">{{ labels.example }} — <bdi>mint.fox@inbox.test</bdi></p>
             <p v-if="choiceError" role="alert">{{ choiceError }}</p>
@@ -242,48 +240,9 @@ async function confirmRotation() {
 .modal { --action-spacing: 28px; padding-bottom: var(--action-spacing); }
 .address-field { display: grid; gap: 6px; margin-bottom: 22px; font-size: 14px; font-weight: 600; }
 .domain-loading { margin-inline-start: .5em; color: var(--mm-muted); font-weight: 400; }
-.address-field select, .address-field > svg { grid-area: 2 / 1; }
-.address-field select {
-    appearance: none; width: 100%; min-width: 0; height: 40px; padding-block: 0; padding-inline: 12px 38px;
-    align-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent;
-    font: inherit; font-weight: 400; color: var(--mm-ink); background: var(--mm-surface);
-    border: 1px solid color-mix(in srgb, var(--mm-muted) 68%, var(--mm-surface)); border-radius: 10px;
-}
-.address-field > svg {
-    place-self: center end; margin-inline-end: 12px; pointer-events: none;
-    width: 16px; height: 16px; stroke-width: 2.25; color: var(--mm-muted);
-}
-.address-field select:disabled { cursor: default; background: var(--mm-canvas); border-color: var(--mm-line); color: var(--mm-muted); }
-.address-field select:disabled + svg { opacity: .52; }
-@media (hover: hover) {
-    .address-field select:enabled:hover { border-color: var(--mm-primary); }
-}
-.address-field select:focus-visible { outline: 2px solid var(--mm-focus); outline-offset: -2px; }
-.address-field select:open { border-color: var(--mm-primary); }
-.address-field select:open + svg { color: var(--mm-primary); transform: rotate(180deg); }
-@supports (appearance: base-select) and selector(select::picker(select)) {
-    .address-field select, .address-field select::picker(select) { appearance: base-select; }
-    .address-field select::picker-icon { display: none; }
-    .address-field select::picker(select) {
-        position-try-order: normal; margin-block: 6px; padding: 4px; max-height: min(16rem, 40dvh); overscroll-behavior: contain;
-        border: 1px solid transparent; border-radius: 12px; background: var(--mm-surface); color: var(--mm-ink);
-        box-shadow: 0 0 0 1px oklch(0 0 0 / .06), 0 2px 4px #2521420a, 0 8px 24px #2521421a;
-    }
-    .address-field option {
-        min-height: 30px; padding: 5px 8px; border-radius: 7px; background: transparent; cursor: pointer;
-    }
-    .address-field option::checkmark { order: 1; margin-inline-start: auto; }
-    @media (hover: hover) {
-        .address-field option:hover { background: var(--mm-canvas); }
-    }
-    .address-field option:checked { color: var(--mm-focus); background: var(--mm-primary-soft); font-weight: 600; }
-    .address-field option:focus-visible:not(:checked) { outline: 2px solid var(--mm-focus); outline-offset: -2px; }
-}
 @media (any-pointer: coarse) {
     .modal { --action-spacing: 36px; }
-    .address-field { margin-bottom: 28px; }
-    .address-field select { height: 44px; }
-    .address-field option { min-height: 36px; }
+    .address-field { margin-bottom: 28px; --mm-option-height: 56px; }
 }
 .address-example { overflow-wrap: anywhere; }
 .modal-actions { margin-top: var(--action-spacing); }
