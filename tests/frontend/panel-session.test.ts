@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { createPinia } from 'pinia'
-import type { Plugin } from 'vue'
+import { reactive, type Plugin } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { panelRoutes } from '../../resources/js/panel/routes.ts'
 import type { ArchivePage, PanelUser } from '../../resources/js/panel/types.ts'
@@ -67,6 +67,7 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
         refreshList: () => Promise<void>
         domainsVisible: { value: boolean }
         page: { value: ArchivePage }
+        ownerArchive: { value: { passwordState: { pending: boolean } } }
     }>(PanelPage, {}, createPinia(), router, ...plugins)
     t.after(() => {
         unmount()
@@ -81,7 +82,7 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
         await flush()
     }
     return { router, html, respond, requests, search: state.archiveSearch, dispatch: (event: Event) => events.dispatchEvent(event),
-        domainsVisible: state.domainsVisible, page: state.page,
+        domainsVisible: state.domainsVisible, page: state.page, ownerArchive: state.ownerArchive,
         submitForm: () => state.invalidateOnSubmit({ target: { method: 'post' } } as unknown as SubmitEvent), refreshList: state.refreshList }
 }
 
@@ -444,6 +445,66 @@ test('a rejected socket token cannot resubscribe after logout', async t => {
     assert.equal(panel.router.currentRoute.value.path, '/admin/login')
     assert.equal(panel.echo.private.mock.callCount(), 1)
 })
+
+test('a revoked owner at /admin/ cannot carry mail or the password form across accounts', async t => {
+    const panel = await openRealtimePanel(t, '/admin/')
+    const inbox = { ...ownerInbox, messages: { ...emptyList, total: 1, data: pageOfLetters(1, later) } }
+    await panel.respond('/admin/', inbox)
+    panel.ready()
+    await panel.respond('/admin/session?folder=1', { user: owner, ...ownerState })
+    panel.listeners.get('.mailbox.access-revoked')!({})
+    const next = { ...ownerInbox, user: { ...owner, id: 3 }, mailbox_id: 9 }
+    await panel.respond('/admin/', { ...next, messages: inbox.messages })
+    assert.doesNotMatch(await panel.html(), /Letter 26|owner-password/)
+    await panel.respond('/admin/', next)
+    assert.equal(panel.echo.private.mock.calls.at(-1)?.arguments[0], 'mailbox.9')
+})
+
+test('a socket check with the old cookie cannot log out the owner during password rotation', async t => {
+    const panel = await openRealtimePanel(t)
+    await panel.respond('/admin', ownerInbox)
+    const passwordState = reactive({ pending: false })
+    panel.ownerArchive.value = { passwordState }
+    panel.ready()
+    passwordState.pending = true
+    await flush()
+    panel.ready()
+    panel.dispatch(new Event('focus'))
+    assert.deepEqual(panel.requests.map(request => request.path), ['/admin/session?folder=1'])
+    passwordState.pending = false
+    await flush()
+    await panel.respond('/admin/session?folder=1', { user: null })
+    assert.equal(panel.router.currentRoute.value.path, '/admin')
+    assert.equal(panel.echo.private.mock.callCount(), 2)
+    panel.ready()
+    await panel.respond('/admin/session?folder=1', { user: owner, ...ownerState })
+    assert.match(await panel.html(), /owner-password/)
+})
+
+for (const pending of [true, false]) {
+    test('revocation keeps the password form but hides mail ' + (pending ? 'during' : 'after') + ' a password change', async t => {
+        const panel = await openRealtimePanel(t)
+        const inbox = { ...ownerInbox, messages: { ...emptyList, total: 1, data: pageOfLetters(1, later) } }
+        await panel.respond('/admin', inbox)
+        panel.ready()
+        await panel.respond('/admin/session?folder=1', { user: owner, ...ownerState })
+        const passwordState = reactive({ pending })
+        panel.ownerArchive.value = { passwordState }
+        panel.listeners.get('.mailbox.access-revoked')!({})
+        const html = await panel.html()
+        assert.doesNotMatch(html, /Letter 26/)
+        assert.match(html, /owner-password/)
+        if (pending) {
+            panel.dispatch(new Event('focus'))
+            assert.deepEqual(panel.requests, [])
+            passwordState.pending = false
+            await flush()
+        }
+        await panel.respond('/admin', inbox)
+        assert.match(await panel.html(), /Letter 26/)
+        assert.equal(panel.echo.private.mock.callCount(), 2)
+    })
+}
 
 test('the owner inbox renews an expired grant on a connected socket and recovers mail from the gap', async t => {
     const panel = await openRealtimePanel(t)

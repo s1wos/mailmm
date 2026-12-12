@@ -32,6 +32,8 @@ const messageReadStartedAt = ref(0)
 const { echo } = inject(realtimeKey, { echo: null, configurationFailed: ref(false) })
 // The rendered page is temporarily empty when navigating between the archive and a letter.
 const ownerMailbox = ref<number>()
+const ownerArchive = ref<InstanceType<typeof Archive>>()
+const savingPassword = computed(() => !!ownerArchive.value?.passwordState.pending)
 watch(page, data => {
     if (data) ownerMailbox.value = (data.screen === 'archive' || data.screen === 'message') && data.can_manage_trash
         ? data.mailbox_id : undefined
@@ -435,7 +437,7 @@ async function accountChanged(account: PanelUser | null) {
 
 async function checkSession() {
     checkExpiry()
-    if (document.hidden) return
+    if (document.hidden || savingPassword.value) return
     if ((changingQuery.value && !tabRefreshFailed.value) || (!page.value && !error.value)) {
         tabCache.clear()
         checkAfterLoad = true
@@ -476,6 +478,28 @@ function refreshFolder(): Promise<boolean> {
     return folderRead
 }
 
+function reloadRevokedMailbox() {
+    ownerMailbox.value = undefined
+    const current = page.value
+    if (current?.screen !== 'archive' || current.folder !== 'inbox') return void load()
+
+    // Hide private data immediately, keeping the password form mounted through session renewal.
+    currentRequest?.abort()
+    sessionCheck?.abort()
+    clearTimeout(expiryTimer)
+    const cleared = {
+        ...current, can_manage_trash: false, forwarding: null, nextExpiryAt: null,
+        messages: { ...current.messages, data: [], total: 0, prev_page_url: null, next_page_url: null },
+    }
+    page.value = cleared
+    function reload() {
+        if (page.value === cleared) void load('reload', true)
+    }
+    // A password change may revoke the old grant before the browser receives its new cookie.
+    if (savingPassword.value) watch(savingPassword, reload, { once: true })
+    else reload()
+}
+
 watch(ownerMailbox, (id, _, onCleanup) => {
     if (!echo || !id) return
     let seenReset = 0
@@ -484,6 +508,7 @@ watch(ownerMailbox, (id, _, onCleanup) => {
     let tokenRetry: 'pending' | 'sent' | undefined
     function reconcile(reset = seenReset) {
         seenReset = Math.max(seenReset, reset)
+        if (savingPassword.value) return
         const data = page.value
         if ((data?.screen !== 'message' && data?.screen !== 'archive') || data.mailbox_id !== id
             || displayedPath.value !== path.value || (changingQuery.value && !tabRefreshFailed.value) || document.hidden) return
@@ -505,12 +530,20 @@ watch(ownerMailbox, (id, _, onCleanup) => {
     let renewal: ReturnType<typeof setTimeout> | undefined
     let unsubscribe: (() => void) | undefined
     let probe: AbortController | undefined
+    // Checks sent with the previous cookie can return a guest even after a successful PUT.
+    const stopPassword = watch(savingPassword, saving => {
+        if (saving) {
+            sessionCheck?.abort()
+            probe?.abort()
+        } else if (ownerArchive.value) subscribe()
+    })
     function cancelPending() {
         clearTimeout(renewal)
         clearTimeout(retry)
         probe?.abort()
     }
     async function checkRevision() {
+        if (savingPassword.value) return
         clearTimeout(retry)
         probe?.abort()
         const request = new AbortController()
@@ -554,11 +587,9 @@ watch(ownerMailbox, (id, _, onCleanup) => {
                 reconcile()
             },
             folderChanged: reconcile,
-            revoked() {
-                ownerMailbox.value = undefined
-                void load()
-            },
+            revoked: reloadRevokedMailbox,
             denied(status) {
+                if (savingPassword.value) return reloadRevokedMailbox()
                 // Retry a stale token once, after the next successful read of this mailbox.
                 if (status === 419 && !tokenRetry) tokenRetry = 'pending'
                 if ([401, 403, 419].includes(status)) void refreshFolder()
@@ -567,7 +598,7 @@ watch(ownerMailbox, (id, _, onCleanup) => {
         })
     }
     subscribe()
-    onCleanup(() => { stop(); cancelPending(); unsubscribe?.() })
+    onCleanup(() => { stop(); stopPassword(); cancelPending(); unsubscribe?.() })
 }, { flush: 'sync' })
 
 async function logout() {
@@ -698,7 +729,8 @@ onBeforeUnmount(() => {
             <Login v-else-if="page?.screen === 'login'" :page="page" @authenticated="authenticated" />
             <Dashboard v-else-if="page?.screen === 'dashboard'" :page="page" />
             <Errors v-else-if="page?.screen === 'errors'" :page="page" :refresh-failed="errorRefreshFailed" />
-            <Archive v-else-if="page?.screen === 'archive'" :page="page" :refresh="listRefresh" :refresh-folder="refreshFolder"
+            <Archive v-else-if="page?.screen === 'archive'" ref="ownerArchive" :key="page.mailbox_id"
+                :page="page" :refresh="listRefresh" :refresh-folder="refreshFolder"
                 :delivery="archiveSearch.delivery" :short-search="archiveSearch.short"
                 :search-value="archiveSearch.value" :search-recipient="archiveSearch.recipient" :search-status="archiveSearchStatus"
                 @search-input="archiveSearch.edit" @search="archiveSearch.submit"

@@ -29,6 +29,7 @@ const emit = defineEmits<{ retry: [], ruleUpdated: [rule: ForwardingRule], searc
 const deliveryOptions = { mailbox: 'В ящики', unassigned: 'Без ящика', all: 'Все' }
 const router = useRouter()
 const passwordForm = usePanelForm()
+defineExpose({ passwordState: passwordForm.state })
 const listPath = computed(() => props.page.user.is_admin ? '/admin/archive' : '/admin')
 const filterName = computed(() => props.page.user.is_admin ? 'search' : 'q')
 const activeFilter = computed(() => props.page.user.is_admin ? props.page.recipient || String(props.page.listQuery.search ?? '') : props.page.q || '')
