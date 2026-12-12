@@ -118,6 +118,55 @@ test('socket commands match only their own response, including a split Unicode p
     await assert.rejects(more, (e: SocketError) => e.code === 'rate_limited' && e.retryAfter === 4)
 })
 
+test('an HTTP refresh cannot extend the current socket grant, but a new subscription can', async t => {
+    setActivePinia(createPinia())
+    const store = useEmailStore()
+    const box = { id: 1, email: 'owner@example.test', expires_at: null, can_manage_trash: true }
+    let expires = '2026-01-02T00:00:00Z'
+    t.mock.method(globalThis, 'fetch', (url: string) => url === '/api/email'
+        ? Response.json({ data: box }, { headers: { 'X-Inbox-Snapshot': 'same', 'X-Mailbox-Grant-Expires-At': expires } })
+        : Response.json({ data: [], meta: { next_cursor: null } }, { headers: { 'X-Mailbox-Id': '1' } }))
+    const subscribe = (grantExpiresAt: string) => store.checkSocket({
+        mailboxId: 1, active: true,
+        async check() {
+            return { requestId: 'test', mailboxId: 1, serverTime: '2026-01-01T00:00:00Z', grantExpiresAt,
+                snapshot: 'same', unchanged: true }
+        },
+        async page() { throw new Error('unexpected continuation') },
+    }, 'auto')
+    await store.refresh()
+    const original = '2026-01-02T00:00:10Z'
+    await subscribe(original)
+    expires = '2026-01-02T01:00:00Z'
+    await store.refresh({ afterPending: true })
+    assert.equal(store.grantExpiresAt, Date.parse(original))
+    await subscribe(expires)
+    assert.equal(store.grantExpiresAt, Date.parse(expires))
+})
+
+test('a check crossing the grant deadline hides mail and allows just one reauthorization', async () => {
+    setActivePinia(createPinia())
+    const store = useEmailStore()
+    store.mailbox = { id: 1, email: 'owner@example.test', expires_at: null }
+    store.grantExpiresAt = Date.parse('2026-01-01T00:00:00Z')
+    store.setClock('2025-12-31T23:59:59Z')
+    const socket = {
+        mailboxId: 1, active: true,
+        async check() {
+            store.setClock('2026-01-01T00:00:01Z')
+            throw new SocketError('access_revoked')
+        },
+        async page() { throw new Error('unexpected continuation') },
+    }
+    await assert.rejects(store.checkSocket(socket, 'manual'), { code: 'access_revoked' })
+    assert.equal(store.mailbox, null)
+    assert.equal(store.socketMailboxId, 1)
+    assert.equal(store.reauthorizing, true)
+    await assert.rejects(store.checkSocket(socket, 'auto'), { code: 'access_revoked' })
+    assert.equal(store.socketMailboxId, undefined)
+    assert.equal(store.reauthorizing, false)
+})
+
 test('an expired or disconnected socket cannot repopulate cached mail', async t => {
     setActivePinia(createPinia())
     const store = useEmailStore()

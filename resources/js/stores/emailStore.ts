@@ -518,7 +518,8 @@ export const useEmailStore = defineStore('email', () => {
             mailbox.value = data
             bootstrapFailure.value = null
             const expires = Date.parse(response.headers.get('X-Mailbox-Grant-Expires-At') ?? '')
-            if (Number.isFinite(expires)) grantExpiresAt.value = expires
+            // HTTP supplies an initial deadline but does not renew an existing socket grant.
+            if (Number.isFinite(expires)) grantExpiresAt.value ??= expires
             issuancePaused.value = false
             const snapshot = response.headers.get('X-Inbox-Snapshot')
             if (snapshot !== null && snapshot === inboxSnapshot) {
@@ -621,8 +622,12 @@ export const useEmailStore = defineStore('email', () => {
                     await load(version)
                     return current() && inboxSnapshot !== null
                 }
-                if (cause instanceof SocketError && cause.code === 'access_revoked') revoke(cause)
-                else error.value = cause
+                if (cause instanceof SocketError && cause.code === 'access_revoked') {
+                    // A check can reach the server after expiry but before the next renewal tick.
+                    if (mailbox.value?.expires_at === null && grantExpiresAt.value !== null && grantExpiresAt.value <= serverNow()) {
+                        suspendAccess()
+                    } else revoke(cause)
+                } else error.value = cause
                 throw cause
             }
         })().finally(() => {

@@ -73,8 +73,12 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
     }
 
     function reauthorize() {
+        if (!store.socketMailboxId) {
+            state.value = 'denied'
+            return
+        }
         needsBootstrap = false
-        store.suspendAccess()
+        if (!store.reauthorizing) store.suspendAccess()
         guard.reset()
         attach(store.socketMailboxId)
     }
@@ -169,7 +173,7 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
         } catch (cause) {
             if (socket !== current || !mounted) return
             if (cause instanceof SocketError && cause.code === 'access_revoked') {
-                state.value = 'denied'
+                reauthorize()
             } else if (cause instanceof SocketError && cause.code === 'invalid_request') {
                 state.value = 'configuration'
             } else {
@@ -201,7 +205,7 @@ export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
             } catch (cause) {
                 if (cause instanceof SocketError) {
                     if (cause.code === 'rate_limited') guard.pause('check', cause.retryAfter * 1000)
-                    if (cause.code === 'access_revoked') state.value = 'denied'
+                    if (cause.code === 'access_revoked') reauthorize()
                 }
                 resetFeedback()
             }
