@@ -11,6 +11,7 @@ use App\Models\MailboxSettings;
 use App\Models\User;
 use App\Services\MailboxNotifications;
 use App\Services\MailboxSocketGrant;
+use App\Services\PanelRefreshToken;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -45,14 +46,16 @@ class PanelSettingsController extends Controller
     {
         $this->changePassword($request, admin: true);
 
-        return PanelResponse::redirect($request, route('panel.settings', absolute: false), 'Пароль администратора изменён.');
+        return PanelResponse::redirect($request, route('panel.settings', absolute: false), 'Пароль администратора изменён.')
+            ->withCookie(PanelRefreshToken::issue($request));
     }
 
     public function mailboxPassword(ChangePasswordRequest $request): JsonResponse|RedirectResponse
     {
         $this->changePassword($request, admin: false);
 
-        return PanelResponse::redirect($request, route('panel.index', absolute: false), 'Пароль ящика изменён.');
+        return PanelResponse::redirect($request, route('panel.index', absolute: false), 'Пароль ящика изменён.')
+            ->withCookie(PanelRefreshToken::issue($request));
     }
 
     private function changePassword(ChangePasswordRequest $request, bool $admin): void
@@ -72,6 +75,7 @@ class PanelSettingsController extends Controller
             $user->password = Hash::make($request->validated('password'));
             $user->setRememberToken(Str::random(60));
             $user->save();
+            PanelRefreshToken::revokeAll($user);
             if (config('session.driver') === 'database') {
                 DB::connection(config('session.connection'))->table(config('session.table'))->where('user_id', $user->id)
                     ->where('id', '!=', $request->session()->getId())->delete();

@@ -7,6 +7,7 @@ use App\Http\Responses\PanelResponse;
 use App\Models\User;
 use App\Services\MailboxSocketGrant;
 use App\Services\PanelMessages;
+use App\Services\PanelRefreshToken;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -35,9 +36,10 @@ class PanelLoginController extends Controller
         $credentials = $request->validated();
         $credentials['email'] = Str::lower($credentials['email']);
         if (! Auth::attemptWhen($credentials, function (User $user) use ($request) {
-            if (! $user->is_admin && ! $user->mailbox()->active()->exists()) {
+            if (! $user->canAccessPanel()) {
                 return false;
             }
+            PanelRefreshToken::revoke($request);
             MailboxSocketGrant::revokeSession($request);
 
             return true;
@@ -48,17 +50,13 @@ class PanelLoginController extends Controller
         $intended = $request->session()->pull('url.intended', '');
         $path = Str::after($intended, $request->root());
 
-        return PanelResponse::redirect($request, preg_match('~^/admin(?:/|\?|$)~', $path) ? $path : $index);
+        return PanelResponse::redirect($request, preg_match('~^/admin(?:/|\?|$)~', $path) ? $path : $index)
+            ->withCookie(PanelRefreshToken::issue($request));
     }
 
     public function logout(Request $request): JsonResponse|RedirectResponse
     {
-        $guestMailbox = $request->session()->only(['email_id', 'guest_mailbox_key']);
-        MailboxSocketGrant::revokeSession($request);
-        Auth::logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
-        $request->session()->put($guestMailbox);
+        PanelRefreshToken::endSession($request, logout: true);
 
         return PanelResponse::redirect($request, route('login', absolute: false));
     }

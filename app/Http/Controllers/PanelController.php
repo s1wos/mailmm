@@ -23,6 +23,7 @@ use App\Services\MailboxNotifications;
 use App\Services\MailDashboard;
 use App\Services\PanelArchivePage;
 use App\Services\PanelMessages;
+use App\Services\PanelRefreshToken;
 use App\Services\SitePresence;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
@@ -209,6 +210,7 @@ class PanelController extends Controller
             $owner->password = $password;
             $owner->setRememberToken(Str::random(60));
             $owner->save();
+            PanelRefreshToken::revokeAll($owner);
             $ticket = $direct ? null : MailboxIssuance::storeReset($request, $email->id, $password);
             if (config('session.driver') === 'database') {
                 DB::connection(config('session.connection'))->table(config('session.table'))->where('user_id', $owner->id)->delete();

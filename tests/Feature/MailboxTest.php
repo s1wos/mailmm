@@ -308,6 +308,8 @@ class MailboxTest extends TestCase
         $this->getJson('/admin/session')->assertJsonPath('user.id', $admin->id);
         $this->travel(11)->minutes();
         $browser($login, $read, $logout, $newLogin, $delayed);
+        $this->getJson('/admin/session')->assertJsonPath('user.id', $admin->id);
+        $browser($login, $read, $logout, $delayed);
         $this->getJson('/admin/session')->assertJsonPath('user', null);
     }
 

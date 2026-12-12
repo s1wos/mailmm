@@ -260,9 +260,10 @@ async function load(mode: 'reload' | 'navigate' | 'retry' = 'reload', sameSectio
     const request = new AbortController()
     currentRequest = request
     try {
+        const action = interactive ? 'navigate' : mode === 'reload' && sameSection ? 'background' : null
         const data = await panelRequest<PanelPageData | { redirect: string }>(path.value, {
             signal: request.signal,
-            headers: interactive ? { 'X-Mailmm-Action': 'navigate' } : {},
+            headers: action ? { 'X-Mailmm-Action': action } : {},
             retryLimitedRead: mode !== 'reload',
         })
         if (request.signal.aborted) return
@@ -361,7 +362,9 @@ async function refreshList() {
     const request = new AbortController()
     currentRequest = request
     try {
-        const data = await panelRequest<PanelPageData>(path.value, { signal: request.signal })
+        const data = await panelRequest<PanelPageData>(path.value, {
+            signal: request.signal, headers: { 'X-Mailmm-Action': 'background' },
+        })
         if (request.signal.aborted) return
         if (data.screen !== screen || !sameAccount(data.user, user.value)) {
             await accountChanged(data.user)

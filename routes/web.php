@@ -10,6 +10,7 @@ use App\Http\Controllers\PanelSettingsController;
 use App\Http\Middleware\EnsurePanelUser;
 use App\Http\Middleware\LimitRepeatedAction;
 use App\Http\Middleware\RedirectAuthenticatedPanelUser;
+use App\Http\Middleware\RefreshPanelSession;
 use App\Http\Middleware\ThrottleOrdinaryUser;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Route;
@@ -29,7 +30,7 @@ Route::get('/sitemap.xml', static function () {
 })->withoutMiddleware('web');
 
 Route::prefix('api')->middleware('cache.headers:private;no_store')->group(__DIR__.'/api.php');
-Route::prefix('admin')->group(function () {
+Route::prefix('admin')->middleware(RefreshPanelSession::class)->group(function () {
     Route::get('/session', [PanelLoginController::class, 'session']);
     Route::get('/login', [PanelLoginController::class, 'show'])->middleware(RedirectAuthenticatedPanelUser::class)->name('login');
     Route::post('/login', [PanelLoginController::class, 'login'])

@@ -4,6 +4,8 @@ use App\Http\Controllers\MailImageController;
 use App\Http\Middleware\OmitUnchangedSessionCookies;
 use App\Http\Middleware\PanelHeaders;
 use App\Http\Middleware\ReadMailImageSession;
+use App\Http\Middleware\RefreshPanelSession;
+use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -26,6 +28,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prepend(PanelHeaders::class);
         $middleware->web(append: OmitUnchangedSessionCookies::class);
         $middleware->appendToPriorityList(EncryptCookies::class, OmitUnchangedSessionCookies::class);
+        $middleware->prependToPriorityList(AuthenticatesRequests::class, RefreshPanelSession::class);
         $middleware->authenticateSessions();
     })
     ->withExceptions()

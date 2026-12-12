@@ -40,4 +40,9 @@ class User extends Authenticatable
     {
         return $this->hasOne(Email::class, 'owner_user_id');
     }
+
+    public function canAccessPanel(): bool
+    {
+        return $this->is_admin || $this->mailbox()->active()->exists();
+    }
 }
