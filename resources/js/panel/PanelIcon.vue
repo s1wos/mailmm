@@ -1,8 +1,8 @@
 <script lang="ts">
 import {
-    Archive, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Check, CircleHelp, Download,
+    Archive, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, CircleHelp, Copy, Download, Globe,
     Inbox, Infinity as InfinityIcon, KeyRound, LayoutDashboard, LockKeyhole, LogOut, Mail, Mails,
-    Menu, Paperclip, Plus, Search, Settings2, ShieldCheck, Timer, TriangleAlert, UserRound,
+    Menu, Paperclip, Pause, Play, Plus, Search, Settings2, ShieldCheck, Timer, TriangleAlert, UserRound,
 } from '@lucide/vue'
 import { TrashCan } from '../components/folderIcons'
 
@@ -13,8 +13,11 @@ const icons = {
     'arrow-up-right': ArrowUpRight,
     'calendar-days': CalendarDays,
     check: Check,
+    'chevron-down': ChevronDown,
     'circle-help': CircleHelp,
+    copy: Copy,
     download: Download,
+    globe: Globe,
     inbox: Inbox,
     infinity: InfinityIcon,
     'key-round': KeyRound,
@@ -25,6 +28,8 @@ const icons = {
     mails: Mails,
     menu: Menu,
     paperclip: Paperclip,
+    pause: Pause,
+    play: Play,
     plus: Plus,
     search: Search,
     'settings-2': Settings2,

@@ -50,30 +50,32 @@ async function generate() {
 <template>
     <details class="key-options" @toggle="($event.currentTarget as HTMLDetailsElement).open && !address && generate()">
         <summary :aria-label="'Проверить приём на ' + domain" :aria-describedby="hintId">
-            <PanelIcon name="mail" />Проверить приём
+            <PanelIcon name="mail" />Проверить приём<PanelIcon name="chevron-down" />
         </summary>
         <div class="delivery">
-            <p :id="hintId">Отправьте на этот адрес письмо с другого ящика. Укажите уникальную тему и не добавляйте личные данные. В архиве сверьте тему и время получения.</p>
+            <p :id="hintId">С другого ящика отправьте письмо с уникальной темой без личных данных. В архиве сверьте тему и время получения.</p>
             <p v-if="pending" role="status">Получаем проверочный адрес…</p>
-            <p v-if="error" role="alert">{{ error }}</p>
+            <p v-if="error" class="error" role="alert">{{ error }}</p>
             <button v-if="error && !address" class="button secondary" type="button" @click="generate">Повторить</button>
             <template v-if="check">
-                <code ref="textElement" aria-live="polite">{{ address }}</code>
-                <p v-if="expired" role="status">Срок проверки истёк.</p>
-                <p v-else>Проверка действует 30 минут, до <time :datetime="check.expires_at">{{ new Date(check.expires_at).toLocaleTimeString('ru-RU') }}</time>.</p>
                 <div class="delivery-actions">
-                    <button v-if="!expired" class="button secondary" type="button" :disabled="pending" :aria-disabled="blocked || undefined" @click="copy">Скопировать</button>
+                    <code ref="textElement" aria-live="polite">{{ address }}</code>
+                    <button v-if="!expired" class="button secondary" type="button" :disabled="pending" :aria-disabled="blocked || undefined" @click="copy">
+                        <PanelIcon name="copy" />Скопировать
+                    </button>
                     <button v-if="domain.length < 252 || expired" class="button secondary" type="button" :disabled="pending" @click="generate">
                         {{ domain.length < 252 ? 'Другой адрес' : 'Продлить' }}
                     </button>
                     <RouterLink class="text-action" :to="{ path: '/admin/archive', query: { recipient: address } }">
-                        Найти письмо в архиве
+                        <PanelIcon name="archive" />Найти письмо в архиве
                     </RouterLink>
                 </div>
                 <p role="status">
                     <template v-if="state === 'copied'">Адрес скопирован</template>
                     <template v-else-if="state === 'manual'">Скопируйте выделенный адрес вручную.</template>
                 </p>
+                <p v-if="expired" role="status">Срок проверки истёк.</p>
+                <p v-else>Адрес действует до <time :datetime="check.expires_at">{{ new Date(check.expires_at).toLocaleTimeString('ru-RU') }}</time> (30 минут).</p>
             </template>
             <DomainMxCheck :domain-id="domainId" />
         </div>
@@ -81,9 +83,31 @@ async function generate() {
 </template>
 
 <style scoped>
-.delivery { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; padding: .8rem; background: var(--canvas); border-radius: .65rem; }
-.delivery p { margin: 0; }
+.key-options summary { padding: .25rem 0; gap: .375rem; list-style: none; font-size: .8125rem; }
+.key-options summary .icon { width: 1rem; height: 1rem; stroke-width: 2px; }
+.key-options[open] summary .icon:last-child { rotate: 180deg; }
+.delivery {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .625rem;
+    margin-top: .625rem;
+    padding: 1rem;
+    background: var(--canvas);
+    border-radius: 1rem;
+}
+.delivery p { margin: 0; font-size: .8125rem; }
+.delivery .error { color: #a52f34; }
 .delivery p:empty { display: none; }
-.delivery code { user-select: all; }
-.delivery-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.delivery code { user-select: all; font-size: .9375rem; font-weight: 600; }
+.delivery-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .625rem; }
+.delivery-actions .text-action { margin-inline-start: auto; }
+@container (width < 44rem) {
+    .delivery-actions .text-action { margin-inline-start: 0; }
+}
+@container (width < 20rem) {
+    .delivery-actions .button { width: 100%; }
+}
+@media (hover: hover) {
+    .key-options summary:hover { text-decoration: underline; text-underline-offset: .2em; }
+}
 </style>

@@ -93,6 +93,32 @@ test('changing language keeps the mobile reader and its back navigation', async 
     await expect(address).toHaveText(original)
 })
 
+test('domain setup help and MX copy keep the settings draft on desktop and mobile', async ({ page, stack }) => {
+    await login(page, stack.url, stack.admin)
+    await page.goto(stack.url + '/admin/settings')
+    await page.evaluate(() => {
+        window.writes = []
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => window.writes.push(value) } })
+    })
+    const draft = page.getByLabel('Новый домен')
+    const help = page.getByRole('button', { name: 'Как настроить домен' })
+    const copy = page.getByRole('button', { name: 'Скопировать MX-сервер ' + stack.mxHost })
+    await draft.fill('draft.test')
+    for (const width of [1280, 320]) {
+        await page.setViewportSize({ width, height: 800 })
+        await help.press('Enter')
+        await expect(help).toHaveAttribute('aria-expanded', 'true')
+        await expect(page.getByText('postmaster', { exact: true })).toBeVisible()
+        await copy.click()
+        await expect(page.getByText('Скопировано', { exact: true })).toBeVisible()
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+        await help.click()
+        await expect(page.getByText('postmaster', { exact: true })).toBeHidden()
+        await expect(draft).toHaveValue('draft.test')
+    }
+    expect(await page.evaluate(() => window.writes)).toEqual([stack.mxHost, stack.mxHost])
+})
+
 test('admin can check a test recipient in the archive without issuing a mailbox', async ({ page, stack }) => {
     await login(page, stack.url, stack.admin)
     await page.getByRole('link', { name: 'Настройки', exact: true }).click()
@@ -176,5 +202,6 @@ test('a failed change restores the domain policy without touching issuance or a 
     await policy.click()
     await expect(row.getByRole('alert')).toBeVisible()
     await expect(policy).toBeChecked({ checked: previous })
+    await expect(row.getByText(previous ? 'Отклонять' : 'В архив', { exact: true })).toBeVisible()
     await expect(draft).toHaveValue('draft.test')
 })

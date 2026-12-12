@@ -96,6 +96,11 @@ export const test = base.extend({
             }
         }
     }, { scope: 'worker', timeout: 15 * 60_000 }],
+    // An automatic fixture runs for every spec that imports this shared test object.
+    resetTestData: [async ({ stack }, use) => {
+        stack.resetTestData()
+        await use()
+    }, { auto: true }],
     tlsStack: [async ({ stack }, use) => {
         const compose = args => stack.compose(['-f', 'docker-compose.tls.yml', ...args])
         const config = JSON.parse(compose(['config', '--format', 'json']))
@@ -138,8 +143,6 @@ export const test = base.extend({
         }
     }, { scope: 'worker' }],
 })
-
-test.beforeEach(async ({ stack }) => { stack.resetTestData() })
 
 export async function login(page, url, { email, password }) {
     await page.goto(url + '/admin/login')
