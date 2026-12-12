@@ -359,6 +359,7 @@ async function openRealtimePanel(t: TestContext, path = '/admin') {
     const { realtimeKey } = await loadModule('/resources/js/bootstrap.ts')
     type Grant = { serverTime: string, grantExpiresAt: string }
     let ready!: (grant?: Grant) => void
+    let denied!: (error: { status: number }) => void
     let connectionChanged!: (status: string) => void
     const listeners = new Map<string, (data: object) => void>()
     const channel = {
@@ -367,13 +368,14 @@ async function openRealtimePanel(t: TestContext, path = '/admin') {
             ready = callback
             return this
         },
-        error() { return this },
+        error(callback: typeof denied) { denied = callback; return this },
         listen(name: string, callback: (data: object) => void) { listeners.set(name, callback); return this },
     }
     const connector = { onConnectionChange(callback: typeof connectionChanged) { connectionChanged = callback; return () => {} } }
     const echo = { private: t.mock.fn(() => channel), leave: t.mock.fn(), connector }
     const panel = await openPanel(t, path, app => { app.provide(realtimeKey, { echo }) })
-    return { ...panel, ready: (grant?: Grant) => ready(grant), disconnect: () => connectionChanged('disconnected'), listeners, echo }
+    return { ...panel, ready: (grant?: Grant) => ready(grant), denied: (status: number) => denied({ status }),
+        disconnect: () => connectionChanged('disconnected'), listeners, echo }
 }
 
 const ownerState = { mailbox_id: 8, can_manage_trash: true, reset_revision: 2, revision: 7 }
@@ -404,6 +406,43 @@ test('a delivery refreshes an owner inbox opened with a trailing slash', async t
     await panel.respond('/admin/session?folder=1', { user: owner, ...ownerState })
     panel.listeners.get('.message.received')!({ id: 26 })
     assert.deepEqual(panel.requests.map(request => request.path), ['/admin/'])
+})
+
+test('a rejected socket token gets one retry after a successful owner check', async t => {
+    const panel = await openRealtimePanel(t)
+    await panel.respond('/admin', ownerInbox)
+    panel.denied(419)
+    assert.equal(panel.echo.private.mock.callCount(), 1)
+    await panel.respond('/admin', ownerInbox)
+    assert.equal(panel.echo.private.mock.callCount(), 2)
+    panel.denied(419)
+    await panel.respond('/admin', ownerInbox)
+    assert.equal(panel.echo.private.mock.callCount(), 2)
+    panel.ready()
+    await panel.respond('/admin/session?folder=1', { user: owner, ...ownerState })
+    panel.listeners.get('.message.received')!({ id: 26 })
+    assert.deepEqual(panel.requests.map(request => request.path), ['/admin'])
+})
+
+test('a rejected socket token can recover when the first folder check is unavailable', async t => {
+    const panel = await openRealtimePanel(t)
+    await panel.respond('/admin', ownerInbox)
+    panel.denied(419)
+    await panel.respond('/admin', {}, 503)
+    assert.equal(panel.echo.private.mock.callCount(), 1)
+    panel.dispatch(new Event('focus'))
+    await panel.respond('/admin/session', { user: owner })
+    await panel.respond('/admin', ownerInbox)
+    assert.equal(panel.echo.private.mock.callCount(), 2)
+})
+
+test('a rejected socket token cannot resubscribe after logout', async t => {
+    const panel = await openRealtimePanel(t)
+    await panel.respond('/admin', ownerInbox)
+    panel.denied(419)
+    await panel.respond('/admin', {}, 401)
+    assert.equal(panel.router.currentRoute.value.path, '/admin/login')
+    assert.equal(panel.echo.private.mock.callCount(), 1)
 })
 
 test('the owner inbox renews an expired grant on a connected socket and recovers mail from the gap', async t => {

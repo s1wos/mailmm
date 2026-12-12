@@ -481,6 +481,7 @@ watch(ownerMailbox, (id, _, onCleanup) => {
     let seenReset = 0
     let seenInbox = 0
     let deliveryPending = false
+    let tokenRetry: 'pending' | 'sent' | undefined
     function reconcile(reset = seenReset) {
         seenReset = Math.max(seenReset, reset)
         const data = page.value
@@ -493,7 +494,12 @@ watch(ownerMailbox, (id, _, onCleanup) => {
     }
     // Compare the arriving page with notifications received while its request was in flight.
     const stop = watch([page, changingQuery], () => {
-        if (!tabRefreshFailed.value) reconcile()
+        if (tabRefreshFailed.value) return
+        if (tokenRetry === 'pending' && !changingQuery.value && page.value && !error.value) {
+            tokenRetry = 'sent'
+            subscribe()
+        }
+        reconcile()
     })
     let retry: ReturnType<typeof setTimeout> | undefined
     let renewal: ReturnType<typeof setTimeout> | undefined
@@ -530,6 +536,7 @@ watch(ownerMailbox, (id, _, onCleanup) => {
         unsubscribe?.()
         unsubscribe = subscribeMailbox(echo!, id!, {
             ready(_socket, grant) {
+                tokenRetry = undefined
                 clearTimeout(renewal)
                 if (grant) {
                     const remaining = Date.parse(grant.grantExpiresAt) - Date.parse(grant.serverTime)
@@ -552,6 +559,8 @@ watch(ownerMailbox, (id, _, onCleanup) => {
                 void load()
             },
             denied(status) {
+                // Retry a stale token once, after the next successful read of this mailbox.
+                if (status === 419 && !tokenRetry) tokenRetry = 'pending'
                 if ([401, 403, 419].includes(status)) void refreshFolder()
                 else retry = setTimeout(subscribe, 5000)
             },
