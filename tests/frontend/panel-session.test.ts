@@ -397,6 +397,15 @@ test('a late inbox read cannot undo a verified rule or carry it over to a new ma
     assert.match(await panel.html(), /Ожидает подтверждения/)
 })
 
+test('a delivery refreshes an owner inbox opened with a trailing slash', async t => {
+    const panel = await openRealtimePanel(t, '/admin/')
+    await panel.respond('/admin/', ownerInbox)
+    panel.ready()
+    await panel.respond('/admin/session?folder=1', { user: owner, ...ownerState })
+    panel.listeners.get('.message.received')!({ id: 26 })
+    assert.deepEqual(panel.requests.map(request => request.path), ['/admin/'])
+})
+
 test('the owner inbox renews an expired grant on a connected socket and recovers mail from the gap', async t => {
     const panel = await openRealtimePanel(t)
     t.mock.timers.enable({ apis: ['setTimeout'] })

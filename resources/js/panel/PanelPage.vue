@@ -429,7 +429,7 @@ async function accountChanged(account: PanelUser | null) {
     if (!account) return requireLogin()
     if (user.value) clearForwardDrafts(user.value.id)
     resetAccount()
-    if (path.value === '/admin') await load()
+    if (path.value === '/admin' || path.value === '/admin/') await load()
     else await router.replace('/admin')
 }
 
@@ -542,7 +542,7 @@ watch(ownerMailbox, (id, _, onCleanup) => {
             },
             disconnected: cancelPending,
             delivery() {
-                if (document.hidden || route.path !== '/admin' || route.query.folder === 'trash') return
+                if (document.hidden || route.matched.at(-1)?.path !== '/admin' || route.query.folder === 'trash') return
                 deliveryPending = true
                 reconcile()
             },
