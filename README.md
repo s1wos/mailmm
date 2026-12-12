@@ -13,7 +13,7 @@ The service is live at **[mailmm.my](https://mailmm.my/)**.
 - 🔄 Switch to a new address when you no longer need the old inbox
 - 🎨 Responsive inbox built with Vue 3
 - 🌐 Switch between Russian and English on the public inbox, About and Help pages
-- 👁️ Reveal the mailbox domain when needed or copy the complete address while it stays blurred
+- 📋 Choose a domain by number or at random, then view and copy the full address
 - 🔑 Create permanent mailboxes and manage domains from the admin panel
 - 📨 Forward an archived message or automatically redirect new mail from a permanent mailbox
 - 🐳 Dockerized deployment on Ubuntu
@@ -87,7 +87,7 @@ Open the [local inbox](http://localhost:8080/). To test mail delivery, send a me
 - [ ] Prevent public DNS records from revealing the web origin's IP address
 - [x] Support Russian and English in the public interface
 - [ ] Extend language selection to the account and admin panels
-- [x] Blur the mailbox domain and hide domain choices until explicitly revealed
+- [x] Hide domain names in the public picker until the new address is issued
 - [x] Mask mailbox domains in the account and admin panels
 - [x] Generate a test address for a saved domain and look up its messages in the archive
 - [x] Check MX records for a saved domain from the admin panel

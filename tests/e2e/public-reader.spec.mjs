@@ -248,12 +248,16 @@ test('a rotated reader keeps its letter after a rejected address change and leav
     const open = page.getByRole('button', { name: 'Сменить адрес', exact: true })
     const dialog = page.getByRole('dialog')
     await open.click()
+    const domain = dialog.getByLabel('Домен', { exact: true })
+    await domain.selectOption({ label: 'Домен 1' })
     const error = 'На выбранном домене выдача остановлена.'
     await page.route('**/api/emails', route => route.fulfill({
-        status: 422, json: { errors: { domain: [error] }, options: [{ domain: 'other.test', formats: ['random'] }] },
+        status: 422, json: { errors: { domain: [error] }, options: [{ domain: '42', formats: ['random'] }] },
     }), { times: 1 })
     await dialog.getByRole('button', { name: 'Сменить адрес' }).click()
     await expect(dialog.getByText(error)).toBeVisible()
+    await expect(domain).toHaveValue('')
+    await expect(domain.locator('option[value="42"]')).toHaveText('Домен 1')
     await dialog.getByRole('button', { name: 'Отмена' }).click()
     await expect(page).toHaveURL(stack.url + '/#reader')
     await expect(reader(page)).toHaveText('History letter 2')

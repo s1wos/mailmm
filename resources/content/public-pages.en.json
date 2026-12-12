@@ -39,8 +39,8 @@
                 "text": "Open your inbox, copy your address and give it to the sender. Your inbox updates automatically. Select a subject to read the message and download attachments."
             },
             {
-                "heading": "Why is part of my address blurred?",
-                "text": "The domain after the @ is blurred so people nearby don’t see it by accident. Use the eye button to show or hide it. Copy always includes the full address. The Change address dialog has its own eye button for showing domain names."
+                "heading": "What do “Domain 1” and “Domain 2” mean?",
+                "text": "When you change your address, each available domain has a number. Pick a number or leave “Random domain” selected. Once you confirm, you’ll see the full address, including the domain name, at the top of your inbox. Select the address to copy it."
             },
             {
                 "heading": "What if an email hasn't arrived?",
@@ -52,7 +52,7 @@
             },
             {
                 "heading": "What happens when I change my address?",
-                "text": "Select “Change address” to pick a domain or let mailmm choose one. Your name can be random letters and numbers or two English words separated by a dot, such as mint.fox. Once you confirm, you get a new address and lose access to your previous mailbox and its messages."
+                "text": "Select “Change address” and choose a name format. You can use random letters and numbers or two English words separated by a dot, such as mint.fox. Once you confirm, you get a new address and lose access to your previous mailbox and its messages."
             }
         ]
     }

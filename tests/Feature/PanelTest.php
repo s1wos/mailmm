@@ -76,15 +76,16 @@ class PanelTest extends TestCase
         $this->postJson($url, ['name' => 'b.test'])->assertUnprocessable()->assertJsonValidationErrors('name');
         $this->postJson($url, ['name' => 'foo..test'])->assertUnprocessable()->assertJsonValidationErrors('name');
         $this->patchJson($url.'/'.$domain->id, ['issuance_enabled' => 'oops'])->assertUnprocessable()->assertJsonValidationErrors('issuance_enabled');
-        $this->getJson('/api/email/options')->assertOk()->assertJsonMissing(['domain' => 'b.test']);
+        $this->getJson('/api/email/options')->assertOk()->assertJsonMissing(['domain' => (string) $domain->id]);
         $domains[0]['issuance_enabled'] = true;
         $this->patchJson($url.'/'.$domain->id, ['issuance_enabled' => 1, 'name' => 'renamed.test'])
             ->assertOk()->assertJsonPath('redirect', '/admin/settings')->assertJsonPath('domains', $domains)->assertJsonStructure(['message']);
-        $this->getJson('/api/email/options')->assertOk()->assertJsonFragment(['domain' => 'b.test']);
+        $this->getJson('/api/email/options')->assertOk()->assertJsonFragment(['domain' => (string) $domain->id])
+            ->assertDontSee('b.test');
         $domains[0]['issuance_enabled'] = false;
         $this->patchJson($url.'/'.$domain->id, ['issuance_enabled' => 0])
             ->assertOk()->assertJsonPath('redirect', '/admin/settings')->assertJsonPath('domains', $domains);
-        $this->getJson('/api/email/options')->assertOk()->assertJsonMissing(['domain' => 'b.test']);
+        $this->getJson('/api/email/options')->assertOk()->assertJsonMissing(['domain' => (string) $domain->id]);
         $this->post($url, ['name' => 'c.test'])->assertRedirect('/admin/settings')->assertSessionHas('status');
         $this->patch($url.'/'.$domain->id, ['issuance_enabled' => 1])->assertRedirect('/admin/settings')->assertSessionHas('status');
     }
@@ -253,7 +254,7 @@ class PanelTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('domain')
             ->assertJsonCount(2, 'domains')->assertJsonPath('domains.1.domain', 'b.test')
             ->assertJsonPath('domains.1.limit', 64);
-        $this->getJson('/api/email/options')->assertJsonMissing(['domain' => 'b.test']);
+        $this->getJson('/api/email/options')->assertJsonMissing(['domain' => (string) $second->id]);
         $this->assertDatabaseCount('users', 4);
     }
 
@@ -268,7 +269,7 @@ class PanelTest extends TestCase
             ->assertJsonPath('domains.0.domain', $domain->name);
         $this->assertDatabaseHas('emails', ['email' => 'team@'.$domain->name, 'expires_at' => null]);
         $this->getJson('/api/email/options')->assertExactJson(['data' => []]);
-        $this->postJson('/api/emails', ['domain' => $domain->name])->assertUnprocessable()->assertJsonValidationErrors('domain');
+        $this->postJson('/api/emails', ['domain' => (string) $domain->id])->assertUnprocessable()->assertJsonValidationErrors('domain');
     }
 
     private function issueMailbox(array $data = []): TestResponse

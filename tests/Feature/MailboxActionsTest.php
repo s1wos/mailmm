@@ -86,11 +86,12 @@ class MailboxActionsTest extends TestCase
         $box = $this->getJson('/api/email')->assertOk();
         $this->withCredentials()->withCookie(config('session.cookie'), $box->getCookie(config('session.cookie'))->getValue());
         $domain = MailboxDomain::sole();
-        $this->getJson('/api/email/options')->assertOk();
+        $choice = $this->getJson('/api/email/options')->assertOk()->json('data.0.domain');
         $domain->update(['issuance_enabled' => false]);
-        MailboxDomain::create(['name' => 'other.test', 'issuance_enabled' => true]);
-        $this->postJson('/api/emails', ['domain' => $domain->name], ['X-Expected-Mailbox-Id' => $box->json('data.id')])
-            ->assertUnprocessable()->assertJsonValidationErrors('domain')->assertJsonPath('options.0.domain', 'other.test');
+        $other = MailboxDomain::create(['name' => 'other.test', 'issuance_enabled' => true]);
+        $this->postJson('/api/emails', ['domain' => $choice], ['X-Expected-Mailbox-Id' => $box->json('data.id')])
+            ->assertUnprocessable()->assertJsonValidationErrors('domain')->assertJsonPath('options.0.domain', (string) $other->id)
+            ->assertDontSee($other->name);
     }
 
     public function test_a_stale_or_paused_rotation_takes_precedence_over_malformed_selection(): void
@@ -110,7 +111,7 @@ class MailboxActionsTest extends TestCase
         $key = MailboxSession::ISSUE_LIMIT_PREFIX.hash('sha256', '127.0.0.1');
         RateLimiter::increment($key, 3600, 9);
         $this->postJson('/api/emails', $invalid, $headers)->assertUnprocessable()->assertJsonValidationErrors(['domain', 'format'])
-            ->assertJsonPath('options.0.domain', MailboxDomain::sole()->name);
+            ->assertJsonPath('options.0.domain', (string) MailboxDomain::sole()->id);
         $this->assertSame(10, RateLimiter::attempts($key));
         $this->assertDatabaseCount('emails', 1);
     }

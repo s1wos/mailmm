@@ -50,7 +50,7 @@ test('the English address dialog explains a stale domain choice and keeps the ma
     }, { status: 422 }))
     const store = useEmailStore()
     store.mailbox = first
-    assert.match(await store.rotate({ domain: 'mail.test' }) ?? '', /domain is unavailable/i)
+    assert.match(await store.rotate({ domain: '1' }) ?? '', /domain is unavailable/i)
     assert.equal(store.mailbox?.id, first.id)
 })
 
@@ -153,7 +153,7 @@ test('restores the server mailbox and unwraps the resource collection without ro
 })
 
 test('browsing the domain choices only reads options and preserves the current mailbox', async (t) => {
-    const options = [{ domain: 'other.test', formats: ['random', 'words'] }]
+    const options = [{ domain: '2', formats: ['random', 'words'] }]
     const requests: string[] = []
     t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
         requests.push(init.method + ' ' + url)
@@ -174,7 +174,7 @@ test('browsing the domain choices only reads options and preserves the current m
 
 test('a failed domain lookup can be retried and an empty catalogue is cached until it expires', async t => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) })
-    const available = [{ domain: 'new.test', formats: ['random'] }]
+    const available = [{ domain: '3', formats: ['random'] }]
     const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ data: available }))
     fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 503 }))
     fetch.mock.mockImplementationOnce(async () => Response.json({ data: [] }), 1)
@@ -194,7 +194,7 @@ test('a failed domain lookup can be retried and an empty catalogue is cached unt
     assert.deepEqual(store.domainOptions, available)
 })
 
-test('one confirmation sends the chosen domain and format as JSON with CSRF and the expected mailbox', async (t) => {
+test('one confirmation sends the domain ID and format as JSON with CSRF and the expected mailbox', async (t) => {
     const posts: RequestInit[] = []
     const issued = { ...second, email: 'mint.fox@other.test' }
     Object.defineProperty(globalThis, 'document', { configurable: true, value: { cookie: 'XSRF-TOKEN=csrf%3D' } })
@@ -208,10 +208,10 @@ test('one confirmation sends the chosen domain and format as JSON with CSRF and 
     })
     const store = useEmailStore()
     await store.refresh()
-    await Promise.all([store.rotate({ domain: 'other.test', format: 'words' }), store.rotate()])
+    await Promise.all([store.rotate({ domain: '2', format: 'words' }), store.rotate()])
     assert.equal(posts.length, 1)
     assert.equal(posts[0].method, 'POST')
-    assert.deepEqual(JSON.parse(String(posts[0].body)), { domain: 'other.test', format: 'words' })
+    assert.deepEqual(JSON.parse(String(posts[0].body)), { domain: '2', format: 'words' })
     const headers = new Headers(posts[0].headers)
     assert.equal(headers.get('Content-Type'), 'application/json')
     assert.equal(headers.get('X-XSRF-TOKEN'), 'csrf=')
@@ -221,7 +221,7 @@ test('one confirmation sends the chosen domain and format as JSON with CSRF and 
 
 test('a disabled domain refreshes choices and keeps the old mailbox until a new confirmation', async (t) => {
     const requests: string[] = []
-    const available = { domain: 'other.test', formats: ['random'] }
+    const available = { domain: '2', formats: ['random'] }
     const rejected = 'На выбранном домене выдача остановлена.'
     t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
         requests.push(init.method + ' ' + url)
@@ -229,14 +229,14 @@ test('a disabled domain refreshes choices and keeps the old mailbox until a new 
         if (url === '/api/messages') return list(first.id)
         if (url === '/api/messages/4') return detail(4)
         if (url === '/api/email/options') return Response.json({ data: requests.includes('POST /api/emails')
-            ? [available] : [{ domain: 'mail.test', formats: ['random', 'words'] }] })
+            ? [available] : [{ domain: '1', formats: ['random', 'words'] }] })
         return Response.json({ errors: { domain: [rejected] } }, { status: 422 })
     })
     const store = useEmailStore()
     await store.refresh()
     await store.openMessage(4)
     await store.loadOptions()
-    const correction = await store.rotate({ domain: 'mail.test', format: 'words' })
+    const correction = await store.rotate({ domain: '1', format: 'words' })
     assert.deepEqual(requests, ['GET /api/email', 'GET /api/messages', 'GET /api/messages/4', 'GET /api/email/options', 'POST /api/emails', 'GET /api/email/options'])
     assert.equal(correction, rejected)
     assert.deepEqual(store.domainOptions, [available])
@@ -273,7 +273,7 @@ for (const status of [200, 401]) {
 }
 
 test('a rejected rotation can return corrected choices without issuing a second options request', async t => {
-    const available = { domain: 'active.example.test', formats: ['random'] }
+    const available = { domain: '2', formats: ['random'] }
     const paths: string[] = []
     t.mock.method(globalThis, 'fetch', async (path: string) => {
         paths.push(path)
@@ -284,7 +284,7 @@ test('a rejected rotation can return corrected choices without issuing a second 
     })
     const store = useEmailStore()
     await store.refresh()
-    assert.equal(await store.rotate({ domain: 'closed.example.test' }), 'Домен больше недоступен.')
+    assert.equal(await store.rotate({ domain: '1' }), 'Домен больше недоступен.')
     await store.loadOptions()
     assert.deepEqual(store.domainOptions, [available])
     assert.deepEqual(paths, ['/api/email', '/api/messages', '/api/emails'])
@@ -1136,7 +1136,7 @@ test('a pending list cannot restore cached mail after a concurrent request repor
 test('an HTTP revocation drops cached choices and discards an outstanding options response', async t => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) })
     const pendingOptions = Promise.withResolvers<Response>()
-    const choices = [{ domain: 'mail.test', formats: ['random'] }]
+    const choices = [{ domain: '1', formats: ['random'] }]
     let optionsReads = 0
     t.mock.method(globalThis, 'fetch', async (path: string) => {
         if (path === '/api/email') return address(first)

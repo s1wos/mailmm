@@ -10,7 +10,7 @@ class CreatePermanentMailboxRequest extends FormRequest
     {
         return [
             'request_id' => ['required', 'string', 'uuid'],
-            ...ChangeGuestMailboxRequest::rules(),
+            ...ChangeGuestMailboxRequest::rules(forPanel: true),
             'local_part' => ['nullable', 'string', 'max:64', 'regex:/\A[a-z0-9]+(?:[._-][a-z0-9]+)*\z/'],
         ];
     }

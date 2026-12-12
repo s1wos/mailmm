@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { AtSign, Check, Clock3, Copy, Eye, EyeOff, Forward, Infinity as InfinityIcon, Repeat2, Search, X } from '@lucide/vue'
+import { AtSign, Check, Clock3, Copy, Forward, Infinity as InfinityIcon, Repeat2, Search, X } from '@lucide/vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { addressText as labels } from '../i18n/address'
 import { locale } from '../locale'
@@ -18,8 +18,6 @@ const guard = useActionGuard(() => store.isAdmin)
 const dialog = ref<HTMLDialogElement | null>(null)
 const pressedBackdrop = ref(false)
 const domainSelect = ref<HTMLSelectElement | null>(null)
-const domainsVisible = ref(false)
-const domainsToggleLabel = computed(() => domainsVisible.value ? labels.value.hideDomains : labels.value.showDomains)
 const domainsDisabled = computed(() => store.optionsLoading || store.rotating || !store.domainOptions.length)
 const cancelButton = ref<HTMLButtonElement | null>(null)
 const preferredDomain = ref('')
@@ -50,8 +48,6 @@ const addressStatus = computed(() => {
     if (store.issuancePaused) return labels.value.paused
     return store.error ? labels.value.unavailable : labels.value.loading
 })
-const domainVisible = ref(false)
-const domainToggleLabel = computed(() => domainVisible.value ? labels.value.hideDomain : labels.value.showDomain)
 const addressParts = computed(() => {
     const address = store.mailbox?.email ?? ''
     const separator = address.lastIndexOf('@')
@@ -77,8 +73,6 @@ watch(formats, available => {
     if (!available.includes(format.value)) format.value = 'random'
 })
 watch([() => store.mailbox?.id, () => store.mailbox?.email], ([id]) => {
-    domainVisible.value = false
-    domainsVisible.value = false
     dialog.value?.close()
     if (id === undefined) return
     if (lastMailboxId !== undefined && lastMailboxId !== id) flight.value++
@@ -102,8 +96,7 @@ function isBackdrop(event: MouseEvent) {
 
 function openRotation() {
     if (dialog.value?.open || !store.mailbox || store.rotating) return
-    domainsVisible.value = false
-    domain.value = addressParts.value.domain
+    domain.value = ''
     format.value = 'random'
     choiceError.value = ''
     store.rotationError = ''
@@ -134,9 +127,9 @@ async function confirmRotation() {
             <AddressPlane :key="flight" :flying="flight > 0" />
             <h2 id="address-label"><AtSign aria-hidden="true" /> {{ permanent ? labels.permanent : labels.temporary }}</h2>
             <button v-if="store.mailbox" type="button" class="address-value address-copy" dir="ltr"
-                :aria-label="`${labels.copyAddress} ${addressParts.name}@${domainVisible ? addressParts.domain : '…'}`"
+                :aria-label="`${labels.copyAddress} ${store.mailbox.email}`"
                 :aria-disabled="copyBlocked || undefined" @click="copyAddress">
-                <span ref="addressText">{{ addressParts.name }}<wbr>@<span class="address-domain" :class="{ 'is-hidden': !domainVisible }" :aria-hidden="!domainVisible">{{ addressParts.domain }}</span></span>
+                <span ref="addressText">{{ addressParts.name }}<wbr>@{{ addressParts.domain }}</span>
             </button>
             <p v-else class="address-value address-status">{{ addressStatus }}</p>
             <div class="address-actions">
@@ -145,10 +138,6 @@ async function confirmRotation() {
                     <Check class="copy-check" aria-hidden="true" />
                     <span :class="{ 'sizing-label': copied }">{{ labels.copy }}</span>
                     <span :class="{ 'sizing-label': !copied }">{{ labels.copied }}</span>
-                </button>
-                <button v-if="store.mailbox" type="button" class="btn icon-button domain-toggle"
-                    :aria-label="domainToggleLabel" :title="domainToggleLabel" @click="domainVisible = !domainVisible">
-                    <component :is="domainVisible ? EyeOff : Eye" aria-hidden="true" />
                 </button>
                 <button v-if="!permanent" type="button" class="btn change-btn" :disabled="!store.mailbox || store.rotating" @click="openRotation">
                     <Repeat2 aria-hidden="true" /> {{ labels.change }}
@@ -203,21 +192,14 @@ async function confirmRotation() {
         <p id="reset-description">{{ labels.changeWarning }}</p>
         <form @submit.prevent="guard.run('rotate', 1000, confirmRotation)">
             <div class="address-field">
-                <div class="domain-heading">
-                    <div>
-                        <label for="address-domain">{{ labels.domain }}</label>
-                        <span class="domain-loading" :class="{ 'sizing-label': !store.optionsLoading }" role="status">{{ labels.loadingDomains }}</span>
-                    </div>
-                    <button type="button" class="icon-button" aria-controls="address-domain" :aria-label="domainsToggleLabel"
-                        :title="domainsToggleLabel" :disabled="domainsDisabled"
-                        @click="domainsVisible = !domainsVisible">
-                        <component :is="domainsVisible ? EyeOff : Eye" aria-hidden="true" />
-                    </button>
+                <div>
+                    <label for="address-domain">{{ labels.domain }}</label>
+                    <span class="domain-loading" :class="{ 'sizing-label': !store.optionsLoading }" role="status">{{ labels.loadingDomains }}</span>
                 </div>
                 <select id="address-domain" ref="domainSelect" v-model="domain" :disabled="domainsDisabled">
                     <option value="">{{ labels.randomDomain }}</option>
                     <option v-for="(option, index) in store.domainOptions" :key="option.domain" :value="option.domain">
-                        {{ domainsVisible ? option.domain : `${labels.domain} ${index + 1}` }}
+                        {{ labels.domain }} {{ index + 1 }}
                     </option>
                 </select>
             </div>
@@ -247,8 +229,6 @@ async function confirmRotation() {
 </template>
 
 <style scoped>
-.address-domain.is-hidden { filter: blur(.24em); }
-.domain-toggle { width: 40px; padding-inline: 0; }
 .copy-btn { display: inline-grid; }
 .copy-btn.btn:is(:hover, :active) { transform: none; }
 .copy-btn:focus-visible > span { text-decoration: underline; text-underline-offset: .2em; }
@@ -259,8 +239,6 @@ async function confirmRotation() {
 .copied .copy-check { opacity: 1; stroke-dashoffset: 0; }
 .modal { --action-spacing: 20px; padding-bottom: var(--action-spacing); }
 .address-field { display: grid; gap: 6px; margin-bottom: 14px; font-size: 14px; font-weight: 600; }
-.domain-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.domain-heading .icon-button { width: 34px; height: 34px; border-radius: 9px; flex: none; }
 .domain-loading { margin-inline-start: .5em; color: var(--mm-muted); font-weight: 400; }
 .address-field select {
     width: 100%; min-width: 0; padding: 9px 10px; font: inherit; font-weight: 400; color: var(--mm-ink);

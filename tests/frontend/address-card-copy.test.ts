@@ -8,7 +8,6 @@ import { loadComponent, loadModule, mountSsrComponent } from './vueFixture.ts'
 
 const now = Date.parse('2026-12-12T12:00:00Z')
 const expires = '2026-12-12T13:05:00Z'
-const hiddenDomain = /<span[^>]*class="[^"]*\bis-hidden\b[^"]*"[^>]*>mail\.test</
 
 async function mountCard(t: TestContext, expiresAt: string | null = null) {
     const Card = await loadComponent('/resources/js/components/AddressCard.vue')
@@ -26,8 +25,7 @@ async function mountCard(t: TestContext, expiresAt: string | null = null) {
     const router = createRouter({ history: createMemoryHistory(), routes: [] })
     const { state, html, unmount } = mountSsrComponent<{
         copyAddress: () => Promise<void> | undefined
-        domainVisible: Ref<boolean>
-        domainsVisible: Ref<boolean>
+        domain: Ref<string>
         openRotation: () => void
     }>(Card, { now }, pinia, router)
     t.after(() => { unmount(); Reflect.deleteProperty(globalThis, 'window') })
@@ -35,69 +33,52 @@ async function mountCard(t: TestContext, expiresAt: string | null = null) {
 }
 
 for (const expiresAt of [null, expires]) {
-    test(`a ${expiresAt ? 'temporary' : 'permanent'} address hides only the domain and copies the full address`, async t => {
+    test(`a ${expiresAt ? 'temporary' : 'permanent'} address is shown and copied in full without a domain toggle`, async t => {
         const card = await mountCard(t, expiresAt)
         const html = await card.html()
-        assert.doesNotMatch(html, /aria-label="[^"]*mail\.test/)
-        assert.match(html, /aria-label="Показать домен"/u)
-        assert.match(html, hiddenDomain)
+        assert.match(html, /aria-label="Скопировать адрес first@mail\.test"/u)
+        assert.doesNotMatch(html, /(?:Показать|Скрыть) домен/u)
         const address = html.match(/<button[^>]*class="address-value address-copy"[^>]*>(.*?)<\/button>/s)?.[1]
-        assert.equal(address?.replace(/<[^>]*>/g, ''), 'first@mail.test')
+        assert.ok(address)
+        assert.equal(address.replace(/<[^>]*>/g, ''), 'first@mail.test')
+        assert.doesNotMatch(address, /aria-hidden="true"|is-hidden/)
 
         const pending = card.copy()
         assert.equal(card.writes[0].address, 'first@mail.test')
         card.writes[0].finish()
         await pending
-        assert.match(await card.html(), /aria-label="Показать домен"/u)
+        assert.match(await card.html(), /aria-label="Скопировать адрес first@mail\.test"/u)
     })
 }
 
-test('revealing an address is reversible and never carries over to another mailbox', async t => {
-    const { state, html, store } = await mountCard(t)
-    assert.match(await html(), /aria-label="Показать домен"/u)
-    state.domainVisible.value = true
-    const revealed = await html()
-    assert.match(revealed, /aria-label="Скрыть домен"/u)
-    assert.match(revealed, /aria-label="Скопировать адрес first@mail\.test"/u)
-    assert.doesNotMatch(revealed, hiddenDomain)
-    state.domainVisible.value = false
-    assert.match(await html(), hiddenDomain)
-
-    state.domainVisible.value = true
-    store.mailbox = { id: 2, email: 'second@mail.test', expires_at: null }
-    await nextTick()
-    assert.match(await html(), hiddenDomain)
-    assert.doesNotMatch(await html(), /aria-label="[^"]*mail\.test/)
-})
-
-test('the domain picker masks labels independently, retains values, and hides them again on each opening', async t => {
+test('the domain picker defaults to random and only shows numbered choices before issuance', async t => {
     const { state, html, store } = await mountCard(t, expires)
     store.domainOptions = [
-        { domain: 'mail.test', formats: ['random'] },
-        { domain: 'next.test', formats: ['random', 'words'] },
+        { domain: '12', formats: ['random'] },
+        { domain: '42', formats: ['random', 'words'] },
     ]
     t.mock.method(store, 'loadOptions', async () => {})
-    state.domainVisible.value = true
     state.openRotation()
     const masked = await html()
-    assert.doesNotMatch(masked, />next\.test<\/option>/)
-    assert.match(masked, /<option[^>]*value="mail\.test"[^>]*selected[^>]*>Домен 1<\/option>/u)
-    assert.match(masked, /<option[^>]*value="next\.test"[^>]*>Домен 2<\/option>/u)
-    assert.match(masked, /aria-label="Показать домены"/u)
+    assert.match(masked, /<option[^>]*value=""[^>]*selected[^>]*>Случайный домен<\/option>/u)
+    assert.match(masked, /<option[^>]*value="12"[^>]*>Домен 1<\/option>/u)
+    assert.match(masked, /<option[^>]*value="42"[^>]*>Домен 2<\/option>/u)
+    assert.doesNotMatch(masked, /(?:Показать|Скрыть) домен/u)
 
-    state.domainsVisible.value = true
-    const visible = await html()
-    assert.match(visible, /aria-label="Скрыть домены"/u)
-    assert.match(visible, />next\.test<\/option>/)
-    state.openRotation()
-    assert.doesNotMatch(await html(), />next\.test<\/option>/)
+    state.domain.value = '12'
+    assert.doesNotMatch(await html(), /Два английских слова/u)
+    state.domain.value = '42'
+    const selected = await html()
+    assert.match(selected, /<option[^>]*value="42"[^>]*selected[^>]*>Домен 2<\/option>/u)
+    assert.match(selected, /Два английских слова/u)
 
-    state.domainsVisible.value = true
-    store.mailbox = { id: 2, email: 'second@mail.test', expires_at: expires }
+    store.mailbox = { id: 2, email: 'second@next.test', expires_at: expires }
     await nextTick()
+    state.openRotation()
     const replacement = await html()
-    assert.match(replacement, hiddenDomain)
-    assert.doesNotMatch(replacement, />next\.test<\/option>/)
+    assert.match(replacement, /aria-label="Скопировать адрес second@next\.test"/u)
+    assert.match(replacement, /<option[^>]*value=""[^>]*selected[^>]*>Случайный домен<\/option>/u)
+    assert.doesNotMatch(replacement, /<dialog\b.*next\.test/s)
 })
 
 test('a newly issued mailbox shows at most 24 hours when the first clock tick lags behind issuance', async t => {
@@ -108,32 +89,31 @@ test('a newly issued mailbox shows at most 24 hours when the first clock tick la
 test('switching languages translates both address types, the remaining time and the domain picker in place', async t => {
     const { setLocale } = await loadModule('/resources/js/locale.ts')
     t.after(() => setLocale('ru'))
-    const { state, html, store } = await mountCard(t, expires)
-    store.domainOptions = [{ domain: 'mail.test', formats: ['random', 'words'] }]
+    const { html, store } = await mountCard(t, expires)
+    store.domainOptions = [{ domain: '12', formats: ['random', 'words'] }]
     assert.match(await html(), /1 ч 05 мин/u)
     setLocale('en')
     const temporary = await html()
     assert.match(temporary, /Your temporary address/)
-    assert.match(temporary, /aria-label="Copy address first@…"/)
-    assert.match(temporary, /aria-label="Show domain"/)
+    assert.match(temporary, /aria-label="Copy address first@mail\.test"/)
+    assert.doesNotMatch(temporary, /(?:Show|Hide) domain/)
     assert.match(temporary, /1 h 05 min/)
     assert.match(temporary, /Dec/)
     assert.match(temporary, /Change address\?/)
-    assert.match(temporary, /aria-label="Show domains"/)
     assert.match(temporary, />Domain 1<\/option>/)
     assert.doesNotMatch(temporary, /[А-Яа-яЁё]/u)
 
-    state.domainVisible.value = true
     setLocale('ru')
     const restored = await html()
-    assert.match(restored, /aria-label="Скрыть домен"/u)
+    assert.match(restored, /aria-label="Скопировать адрес first@mail\.test"/u)
     assert.match(restored, /1 ч 05 мин/u)
     setLocale('en')
     store.mailbox = { id: 2, email: 'owner@mail.test', expires_at: null }
     await nextTick()
     const permanent = await html()
     assert.match(permanent, /Your permanent address/)
-    assert.match(permanent, /aria-label="Show domain"/)
+    assert.match(permanent, /aria-label="Copy address owner@mail\.test"/)
+    assert.doesNotMatch(permanent, /(?:Show|Hide) domain/)
     assert.doesNotMatch(permanent, /[А-Яа-яЁё]/u)
 })
 

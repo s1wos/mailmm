@@ -11,6 +11,7 @@ export type MailFolder = 'inbox' | 'trash'
 export type AddressFormat = 'random' | 'words'
 
 export interface MailboxDomainOption {
+    /** The public picker receives a string ID. Only the panel receives a domain name. */
     domain: string
     formats: AddressFormat[]
 }

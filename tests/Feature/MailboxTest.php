@@ -54,11 +54,11 @@ class MailboxTest extends TestCase
         $this->getJson('/api/email/options')->assertOk()->assertExactJson(['data' => []]);
         $this->getJson('/api/email')->assertServiceUnavailable()->assertJsonPath('code', 'no_issuable_domains');
         $long = str_repeat(str_repeat('a', 63).'.', 3).str_repeat('b', 60);
-        MailboxDomain::create(['name' => $long, 'issuance_enabled' => true]);
-        MailboxDomain::create(['name' => 'b.test', 'issuance_enabled' => true]);
+        $first = MailboxDomain::create(['name' => $long, 'issuance_enabled' => true]);
+        $second = MailboxDomain::create(['name' => 'b.test', 'issuance_enabled' => true]);
         $this->getJson('/api/email/options')->assertOk()->assertExactJson(['data' => [
-            ['domain' => $long, 'formats' => ['random']],
-            ['domain' => 'b.test', 'formats' => ['random', 'words']],
+            ['domain' => (string) $first->id, 'formats' => ['random']],
+            ['domain' => (string) $second->id, 'formats' => ['random', 'words']],
         ]]);
         $this->assertDatabaseCount('emails', 0);
         $this->assertSame(0, RateLimiter::attempts(MailboxSession::ISSUE_LIMIT_PREFIX.hash('sha256', '127.0.0.1')));
@@ -71,12 +71,13 @@ class MailboxTest extends TestCase
         MailboxDomain::create(['name' => $long, 'issuance_enabled' => true]);
         MailboxDomain::create(['name' => 'a.test', 'issuance_enabled' => true]);
         config(['mailbox_words.first' => ['mint'], 'mailbox_words.second' => ['fox']]);
-        $first = $this->postJson('/api/emails', ['domain' => $long])->assertCreated()->json('data');
+        $choice = $this->getJson('/api/email/options')->assertOk()->json('data.0.domain');
+        $first = $this->postJson('/api/emails', ['domain' => $choice])->assertCreated()->json('data');
         $this->assertMatchesRegularExpression('/\A[a-z0-9]@'.preg_quote($long, '/').'\z/', $first['email']);
         $next = $this->postJson('/api/emails', ['format' => 'words'], ['X-Expected-Mailbox-Id' => $first['id']])
             ->assertCreated()->assertJsonPath('data.email', 'mint.fox@a.test')->json('data.id');
-        MailboxDomain::create(['name' => 'b.test', 'issuance_enabled' => true]);
-        $this->postJson('/api/emails', ['domain' => 'b.test', 'format' => 'words'], ['X-Expected-Mailbox-Id' => $next])
+        $another = MailboxDomain::create(['name' => 'b.test', 'issuance_enabled' => true]);
+        $this->postJson('/api/emails', ['domain' => (string) $another->id, 'format' => 'words'], ['X-Expected-Mailbox-Id' => $next])
             ->assertCreated()->assertJsonPath('data.email', 'mint.fox@b.test');
         $this->assertSame(3, RateLimiter::attempts(MailboxSession::ISSUE_LIMIT_PREFIX.hash('sha256', '127.0.0.1')));
     }
@@ -90,17 +91,19 @@ class MailboxTest extends TestCase
         $headers = ['X-Expected-Mailbox-Id' => $mailbox->id];
         $domain->update(['issuance_enabled' => false]);
         $long = str_repeat(str_repeat('a', 63).'.', 3).str_repeat('b', 60);
-        MailboxDomain::create(['name' => $long, 'issuance_enabled' => true]);
+        $active = MailboxDomain::create(['name' => $long, 'issuance_enabled' => true]);
         foreach ([
-            [['domain' => $domain->name], 'domain'], [['domain' => 'missing.test'], 'domain'],
-            [['format' => 'words', 'domain' => $long], 'format'], [['format' => 'words'], 'format'],
+            [['domain' => (string) $domain->id], 'domain'], [['domain' => '99999'], 'domain'],
+            [['domain' => $long], 'domain'], [['domain' => str_repeat('9', 30)], 'domain'],
+            [['format' => 'words', 'domain' => (string) $active->id], 'format'], [['format' => 'words'], 'format'],
             [['format' => 'other'], 'format'], [['format' => null], 'format'], [['format' => []], 'format'],
             [['domain' => null], 'domain'], [['domain' => ['a.test']], 'domain'],
         ] as [$fields, $error]) {
             $this->postJson('/api/emails', $fields, $headers)->assertUnprocessable()->assertJsonValidationErrors($error);
         }
         MailboxDomain::query()->update(['issuance_enabled' => false]);
-        $this->postJson('/api/emails', [], $headers)->assertServiceUnavailable()->assertJsonPath('code', 'no_issuable_domains');
+        $this->postJson('/api/emails', [], $headers)->assertServiceUnavailable()->assertJsonPath('code', 'no_issuable_domains')
+            ->assertJsonPath('options', []);
         $this->getJson('/api/email')->assertOk()->assertJsonPath('data.id', $mailbox->id);
         $this->getJson('/api/messages')->assertOk()->assertJsonPath('data.0.id', $letter->id);
         $this->assertSame(1, RateLimiter::attempts(MailboxSession::ISSUE_LIMIT_PREFIX.hash('sha256', '127.0.0.1')));
@@ -127,14 +130,14 @@ class MailboxTest extends TestCase
 
     public function test_rotation_uses_the_next_candidate_after_a_collision_and_counts_one_issue(): void
     {
-        $domain = MailboxDomain::sole()->name;
+        $domain = MailboxDomain::sole();
         $first = $this->getJson('/api/email')->assertOk()->json('data.id');
         $previous = Email::findOrFail($first);
-        $next = 'free@'.$domain;
+        $next = 'free@'.$domain->name;
         $this->partialMock(EmailGeneratorService::class)->shouldReceive('candidates')
-            ->once()->with($domain, 'random')->andReturn([$previous->email, $next]);
+            ->once()->with($domain->name, 'random')->andReturn([$previous->email, $next]);
 
-        $rotation = $this->postJson('/api/emails', ['domain' => $domain], ['X-Expected-Mailbox-Id' => $first])
+        $rotation = $this->postJson('/api/emails', ['domain' => (string) $domain->id], ['X-Expected-Mailbox-Id' => $first])
             ->assertCreated()->assertJsonPath('data.email', $next);
         $this->getJson('/api/email')->assertOk()->assertJsonPath('data.id', $rotation->json('data.id'));
         $this->assertNotNull($previous->fresh()->closed_at);

@@ -135,7 +135,7 @@ class PanelController extends Controller
     {
         return array_map(fn (array $option) => $option + [
             'limit' => $this->generator->localPartLimit($option['domain']),
-        ], $this->domains->options(includeReceiveOnly: true));
+        ], $this->domains->options(forPanel: true));
     }
 
     private function page(LengthAwarePaginator $page): array
@@ -177,7 +177,7 @@ class PanelController extends Controller
         $localPart = $data['local_part'] ?? null;
         $format = $localPart === null ? ($data['format'] ?? 'random') : 'random';
         $domain = $this->domains->forIssuance(
-            $data['domain'] ?? null, $format, $localPart === null ? 1 : strlen($localPart), includeReceiveOnly: true,
+            $data['domain'] ?? null, $format, $localPart === null ? 1 : strlen($localPart), forPanel: true,
         );
         $addresses = $localPart === null ? $this->generator->candidates($domain->name, $format) : [$localPart.'@'.$domain->name];
         foreach ($addresses as $address) {

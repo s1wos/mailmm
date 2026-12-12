@@ -27,21 +27,21 @@ class MailboxDomainCatalog
         return $query->orderBy('id');
     }
 
-    public function options(bool $includeReceiveOnly = false): array
+    public function options(bool $forPanel = false): array
     {
-        return $this->domainQuery($includeReceiveOnly)->get()
+        return $this->domainQuery($forPanel)->get()
             ->map(fn (MailboxDomain $domain) => [
-                'domain' => $domain->name,
+                'domain' => $forPanel ? $domain->name : (string) $domain->id,
                 'formats' => $this->generator->formatsFor($domain->name),
             ])->all();
     }
 
     public function forIssuance(
-        ?string $domain, string $format, int $minLocalPartBytes = 1, bool $includeReceiveOnly = false,
+        ?string $domain, string $format, int $minLocalPartBytes = 1, bool $forPanel = false,
     ): MailboxDomain {
-        $query = $this->domainQuery($includeReceiveOnly);
+        $query = $this->domainQuery($forPanel);
         if ($domain !== null) {
-            $query->where('name', $domain);
+            $query->where($forPanel ? 'name' : 'id', $domain);
         }
         $domains = $query->sharedLock()->get();
         if ($domains->isEmpty()) {
@@ -51,7 +51,7 @@ class MailboxDomainCatalog
             throw new NoIssuableDomains;
         }
 
-        if ($includeReceiveOnly && $domain === null && $domains->contains('issuance_enabled', true)) {
+        if ($forPanel && $domain === null && $domains->contains('issuance_enabled', true)) {
             $domains = $domains->where('issuance_enabled', true);
         }
 
