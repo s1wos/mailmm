@@ -74,4 +74,22 @@ class MailSchemaUpgradeTest extends TestCase
         Storage::disk('local')->assertMissing($path);
         $this->assertDatabaseMissing('messages', ['id' => $message]);
     }
+
+    public function test_existing_permanent_mail_is_preserved_without_adopting_earlier_unassigned_mail(): void
+    {
+        $this->artisan('migrate', ['--realpath' => true, '--path' => array_merge(
+            glob(database_path('migrations/2026_11_*.php')),
+            glob(database_path('migrations/2026_12_0*.php')),
+        )])->assertSuccessful();
+        $owner = User::factory()->create();
+        $box = $owner->mailbox()->create(['email' => $owner->email]);
+        $fields = ['recipient' => $box->email, 'from' => 'sender@example.test', 'received_at' => now()->subYears(2)];
+        $assigned = $box->messages()->create($fields);
+        DB::table('messages')->insert($fields);
+        $this->artisan('migrate')->assertSuccessful();
+        $this->artisan('mail:prune')->assertSuccessful();
+        $this->assertDatabaseCount('messages', 1);
+        $this->actingAs($owner)->getJson('/admin')->assertJsonPath('messages.data.0.id', $assigned->id)
+            ->assertJsonPath('messages.data.0.expires_at', null);
+    }
 }

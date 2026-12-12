@@ -61,6 +61,7 @@ class Message extends Model
         'received_at' => 'datetime',
         'attachments' => 'array',
         'is_pending' => 'boolean',
+        'is_permanent' => 'boolean',
         'mime_body_version' => 'integer',
         'mime_may_have_preview' => 'boolean',
         'raw_size' => 'integer',
@@ -84,7 +85,8 @@ class Message extends Model
 
     public function scopeUnexpired(Builder $query): Builder
     {
-        return $query->where('received_at', '>', now()->subDays(self::RETENTION_DAYS)->format($this->dateFormat));
+        return $query->where(fn (Builder $mail) => $mail->where('is_permanent', true)
+            ->orWhere('received_at', '>', now()->subDays(self::RETENTION_DAYS)->format($this->dateFormat)));
     }
 
     public function scopeInOwnerFolder(Builder $query, int $ownerId, string $folder): Builder
@@ -99,10 +101,15 @@ class Message extends Model
         return $receivedAt->copy()->addDays(self::RETENTION_DAYS);
     }
 
+    public function expiry(): ?CarbonInterface
+    {
+        return $this->is_permanent ? null : self::expiresAt($this->received_at);
+    }
+
     public function panelSummary(): array
     {
         return $this->only(['id', 'recipient', 'from', 'from_name', 'subject', 'received_at']) + [
-            'expires_at' => self::expiresAt($this->received_at)->toISOString(),
+            'expires_at' => $this->expiry()?->toISOString(),
         ];
     }
 
@@ -240,7 +247,10 @@ class Message extends Model
                 self::whereKey($this->id)->where('raw_sha256', $this->raw_sha256)->whereNull('mime_may_have_preview')
                     ->toBase()->update(['mime_may_have_preview' => false]);
             } elseif (strlen($html ?? '') + array_sum(array_map('strlen', $alternatives)) + 32 * count($alternatives) <= self::MAX_CACHED_PREVIEW_BYTES) {
-                $until = now()->addMinutes(30)->min(self::expiresAt($this->received_at));
+                $until = now()->addMinutes(30);
+                if ($expiry = $this->expiry()) {
+                    $until = $until->min($expiry);
+                }
                 rescue(fn () => $cache?->put($key, $preview, $until), report: false);
             }
         }

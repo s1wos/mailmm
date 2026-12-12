@@ -76,7 +76,7 @@ class PanelController extends Controller
             'forwarding' => ForwardingRules::forPanel($user),
         ] + PanelArchivePage::for($user, $recipient, $request->integer('page', 1, strict: true), $request->validated('cursor'),
             $user->is_admin ? 'inbox' : ($request->validated('folder') ?? 'inbox'),
-            $request->validated('q') ?? '', $request->validated('search') ?? '');
+            $request->validated('q') ?? '', $request->validated('search') ?? '', $request->validated('delivery'));
     }
 
     public function mailboxes(PanelMailboxesRequest $request): View|JsonResponse
@@ -250,6 +250,9 @@ class PanelController extends Controller
             $parameters['recipient'] = $recipient;
         } elseif ($admin && ! $overview && $request->validated('search') !== null) {
             $parameters['search'] = $request->validated('search');
+        }
+        if ($admin && ! $overview && $request->validated('delivery') !== null) {
+            $parameters['delivery'] = $request->validated('delivery');
         }
         if (! $overview && $request->integer('page') > 1) {
             $parameters['page'] = $request->integer('page');

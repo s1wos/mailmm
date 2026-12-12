@@ -6,6 +6,7 @@ use App\Http\Requests\StoreMailboxDomainRequest;
 use App\Http\Requests\UpdateMailboxDomainRequest;
 use App\Http\Responses\PanelResponse;
 use App\Models\MailboxDomain;
+use App\Services\MailboxDomainCheck;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -28,10 +29,17 @@ class PanelDomainController extends Controller
 
     public function update(UpdateMailboxDomainRequest $request, int $domain): JsonResponse|RedirectResponse
     {
-        $updated = MailboxDomain::whereKey($domain)->update(['issuance_enabled' => $request->boolean('issuance_enabled')]);
+        $updated = MailboxDomain::whereKey($domain)->update($request->validated());
         abort_unless($updated, 404);
 
         return $this->saved($request, 'Режим домена сохранён.');
+    }
+
+    public function check(int $domain, MailboxDomainCheck $checks): JsonResponse
+    {
+        $check = $checks->register(MailboxDomain::findOrFail($domain)->name);
+
+        return response()->json($check + ['serverTime' => now()->toISOString()]);
     }
 
     private function saved(Request $request, string $message): JsonResponse|RedirectResponse

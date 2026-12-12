@@ -1400,6 +1400,14 @@ test('administrator archive searches while typing and keeps focus when replies a
     await page.getByRole('link', { name: 'Архив писем', exact: true }).first().click()
     const search = page.getByLabel('Поиск по теме или получателю')
     const letters = page.locator('.mail-row')
+    await expect(page.getByRole('button', { name: 'В ящики', pressed: true })).toBeVisible()
+    await expect(letters).toHaveCount(0)
+    await page.getByRole('button', { name: 'Без ящика' }).click()
+    await expect(letters).toHaveCount(3)
+    await expect(page.getByRole('button', { name: 'Без ящика', pressed: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Все', exact: true }).click()
+    await expect(page).toHaveURL(stack.url + '/admin/archive?delivery=all')
+    await expect(page.locator('.mail-card .count')).toHaveText('3')
     await expect(letters).toHaveCount(3)
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2000))
 
@@ -1456,7 +1464,7 @@ test('administrator archive searches while typing and keeps focus when replies a
         await search.fill('missing')
         await page.getByRole('button', { name: 'Очистить поиск' }).click()
         await expect(search).toBeFocused()
-        await expect(page).toHaveURL(stack.url + '/admin/archive')
+        await expect(page).toHaveURL(stack.url + '/admin/archive?delivery=all')
         await expect(letters).toHaveCount(3)
         await page.clock.runFor(500)
         expect(requests).not.toContain('missing')
@@ -1476,6 +1484,9 @@ test('the filtered archive keeps its place when paging and returning from a lett
     await page.goto(stack.url + '/admin/archive?recipient=' + recipient)
     const search = page.getByLabel('Поиск по теме или получателю')
     await expect(search).toHaveValue(recipient)
+    await expect(page.getByRole('button', { name: 'Все', exact: true, pressed: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Без ящика' }).click()
+    await expect(page).toHaveURL(url => url.searchParams.get('recipient') === recipient && url.searchParams.get('delivery') === 'unassigned')
     await expectArchiveSearchAlignment(search)
     const smallFont = await page.addStyleTag({ content: ':root { font-size: 12px }' })
     await expectArchiveSearchAlignment(search)
@@ -1495,7 +1506,8 @@ test('the filtered archive keeps its place when paging and returning from a lett
         expect(await cell.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     }
     await search.fill('reader-')
-    await expect(page).toHaveURL(url => url.searchParams.get('search') === 'reader-' && !url.searchParams.has('recipient'))
+    await expect(page).toHaveURL(url => url.searchParams.get('search') === 'reader-' && !url.searchParams.has('recipient')
+        && url.searchParams.get('delivery') === 'unassigned')
     await page.setViewportSize({ width: 850, height: 480 })
     const pager = page.getByRole('navigation', { name: 'Страницы писем' })
     const next = pager.getByRole('link', { name: 'Вперёд' })
@@ -1508,6 +1520,7 @@ test('the filtered archive keeps its place when paging and returning from a lett
     await expect(pager).toContainText('Страница 2')
     await expect(next).toBeInViewport()
     const resultsUrl = page.url()
+    expect(new URL(resultsUrl).searchParams.get('delivery')).toBe('unassigned')
 
     const letter = page.locator('.mail-row').nth(19)
     const subject = await letter.locator('strong').textContent()
@@ -2195,7 +2208,60 @@ test('Postfix rejects an unconfigured domain at RCPT TO', async ({ stack }) => {
         })
 })
 
-test('Postfix delivers a receive-only domain over verified STARTTLS to the administrator archive', async ({ page, stack, tlsSmtp }) => {
+async function expectUnknownMailbox(smtp, to) {
+    await expect(smtp.sendMail({ from: 'sender@example.test', to, text: 'Must not enter the queue' }))
+        .rejects.toMatchObject({
+            command: 'RCPT TO', code: 'EENVELOPE', responseCode: 550,
+            response: expect.stringMatching(/^550 5\.1\.1 /), rejected: [to],
+        })
+}
+
+test('Postfix checks each envelope recipient before DATA and respects mailbox lifetime even with issuance off', async ({ stack }) => {
+    stack.sql(`INSERT INTO mailbox_domains (name, issuance_enabled) VALUES ('strict.e2e.test', false);
+        WITH owner AS (
+            INSERT INTO users (name, email, password) VALUES ('Owner', 'permanent@strict.e2e.test', '!') RETURNING id, email
+        ) INSERT INTO emails (email, created_at, owner_user_id) SELECT email, now() - interval '1 day', id FROM owner;
+        INSERT INTO emails (email, created_at, expires_at) VALUES
+            ('guest@strict.e2e.test', now() - interval '1 hour', now() + interval '1 hour');`)
+    const result = await stack.smtp.sendMail({
+        envelope: {
+            from: 'sender@example.test',
+            to: ['Permanent@strict.e2e.test', 'guest@strict.e2e.test', 'typo@strict.e2e.test'],
+        },
+        from: 'sender@example.test', to: 'typo@strict.e2e.test', text: 'Mixed recipient transaction',
+    })
+    expect(result.accepted).toEqual(['Permanent@strict.e2e.test', 'guest@strict.e2e.test'])
+    expect(result.rejected).toEqual(['typo@strict.e2e.test'])
+    await expect.poll(() => stack.sql(`SELECT recipient, is_permanent FROM messages
+        WHERE recipient LIKE '%@strict.e2e.test' AND email_id IS NOT NULL AND NOT is_pending
+        ORDER BY recipient`, ['-At']).trim().split(/\r?\n/), { timeout: 15_000 })
+        .toEqual(['guest@strict.e2e.test|f', 'permanent@strict.e2e.test|t'])
+
+    await expectUnknownMailbox(stack.smtp, 'guest+tag@strict.e2e.test')
+    await expectUnknownMailbox(stack.smtp, '_unknown@strict.e2e.test')
+    await deliver(stack.smtp, 'postmaster@strict.e2e.test', { text: 'For the postmaster' })
+    await expect.poll(() => stack.sql(`SELECT recipient FROM messages WHERE recipient LIKE '%@strict.e2e.test'
+        AND email_id IS NULL AND NOT is_pending`, ['-At']).trim(), { timeout: 15_000 })
+        .toBe('postmaster@strict.e2e.test')
+    stack.closeMailbox('permanent@strict.e2e.test')
+    stack.sql("UPDATE emails SET expires_at = date_trunc('second', now()) WHERE email = 'guest@strict.e2e.test'")
+    await expectUnknownMailbox(stack.smtp, 'permanent@strict.e2e.test')
+    await expectUnknownMailbox(stack.smtp, 'guest@strict.e2e.test')
+})
+
+test('Postfix defers a failed recipient lookup instead of losing a valid message', async ({ stack }) => {
+    stack.sql('REVOKE EXECUTE ON FUNCTION public.mailmm_accept_recipient(text) FROM mailmm_smtp_lookup')
+    try {
+        await expect(stack.smtp.sendMail({ from: 'sender@example.test', to: 'name@mailmm.test', text: 'Try later' }))
+            .rejects.toMatchObject({ command: 'RCPT TO', responseCode: 451 })
+    } finally {
+        stack.sql('GRANT EXECUTE ON FUNCTION public.mailmm_accept_recipient(text) TO mailmm_smtp_lookup')
+        // Do not leave Postfix's failed SQL connection in backoff for later tests.
+        stack.compose(['exec', '-T', 'smtp', 'postfix', 'reload'])
+    }
+})
+
+test('Postfix checks test addresses and can switch a receive-only domain to catch-all over verified STARTTLS', async ({ page, stack, tlsSmtp }) => {
     await page.goto(stack.url + '/admin/login')
     await page.getByLabel('Электронная почта').fill(stack.admin.email)
     await page.getByLabel('Пароль').fill(stack.admin.password)
@@ -2207,6 +2273,24 @@ test('Postfix delivers a receive-only domain over verified STARTTLS to the admin
     await expect(page.getByRole('listitem').filter({ hasText: domain })).toContainText('Только приём')
 
     const recipient = 'unassigned@' + domain
+    const strict = page.locator('[data-test="reject-unknown-' + domain + '"]')
+    await expect(strict).toBeChecked()
+    await expectUnknownMailbox(tlsSmtp, recipient)
+    await page.getByLabel('Проверить приём на ' + domain).click()
+    const checkAddress = page.getByRole('listitem').filter({ hasText: domain }).locator('details code')
+    await expect(checkAddress).toHaveText(/^_.+@archive\.e2e\.test$/)
+    const probe = await checkAddress.textContent()
+    await deliver(tlsSmtp, probe, { subject: 'Test recipient', text: 'Domain verification' })
+    await expect.poll(() => stack.sql(`SELECT count(*) FROM messages WHERE recipient = :'probe'
+        AND email_id IS NULL AND NOT is_pending`, ['-At', '-v', 'probe=' + probe]).trim(), { timeout: 15_000 }).toBe('1')
+    // timestamp(0) would round now() up into the future half of the time.
+    stack.sql("UPDATE mailbox_domain_checks SET expires_at = date_trunc('second', now()) WHERE recipient = :'probe'", ['-v', 'probe=' + probe])
+    await expectUnknownMailbox(tlsSmtp, probe)
+    const saved = page.waitForResponse(response => response.request().method() === 'PATCH'
+        && response.url().includes('/admin/settings/domains/') && response.ok())
+    await strict.uncheck()
+    await saved
+    await expect(strict).not.toBeChecked()
     const subject = 'Receive-only delivery'
     const body = 'Delivered through the SQL domain map.'
     const bundle = [
@@ -2227,7 +2311,7 @@ test('Postfix delivers a receive-only domain over verified STARTTLS to the admin
         signature.toString('base64'), '--signed--', '',
     ].join('\r\n')
     await deliver(tlsSmtp, recipient, { raw })
-    await page.getByRole('link', { name: 'Архив писем', exact: true }).click()
+    await page.goto(stack.url + '/admin/archive?delivery=all')
     await page.getByLabel('Поиск по теме или получателю').fill(recipient)
     await expect(page).toHaveURL(url => url.searchParams.get('search') === recipient)
     const letter = page.getByRole('link', { name: new RegExp(subject) })

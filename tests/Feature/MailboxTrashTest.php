@@ -178,17 +178,15 @@ class MailboxTrashTest extends TestCase
             $this->actingAs($other)->json($method, $path, $expected)->assertNotFound();
         }
         $this->actingAs($owner);
-        foreach ([['is_pending' => true], ['received_at' => now()->subDays(Message::RETENTION_DAYS)]] as $fields) {
-            $unavailable = $this->letter($owner->mailbox, $fields);
-            $this->putJson("/api/messages/$unavailable->id/trash", $expected)->assertNotFound();
-        }
+        $unavailable = $this->letter($owner->mailbox, ['is_pending' => true]);
+        $this->putJson("/api/messages/$unavailable->id/trash", $expected)->assertNotFound();
         $revision = $this->putJson($path, $expected)->assertOk()->json('reset_revision');
         $owner->mailbox->update(['closed_at' => now()]);
         $this->deleteJson($path, ['expected_reset_revision' => $revision])->assertNotFound();
         $this->assertDatabaseHas('mailbox_message_trash', ['owner_user_id' => $owner->id, 'message_id' => $message->id]);
     }
 
-    public function test_expired_trash_cannot_be_read_or_restored_and_pruning_removes_its_mark(): void
+    public function test_permanent_trash_survives_pruning_and_can_still_be_restored(): void
     {
         $this->freezeTime();
         $owner = $this->owner();
@@ -197,11 +195,11 @@ class MailboxTrashTest extends TestCase
         $this->actingAs($owner);
         $revision = $this->putJson($path.'/trash', ['expected_reset_revision' => 0])->assertOk()->json('reset_revision');
         $this->travel(Message::RETENTION_DAYS)->days();
-        $this->getJson($path)->assertNotFound();
-        $this->getJson('/admin?folder=trash')->assertOk()->assertJsonPath('messages.total', 0);
-        $this->deleteJson($path.'/trash', ['expected_reset_revision' => $revision])->assertNotFound();
         $this->artisan('mail:prune')->assertSuccessful();
-        $this->assertDatabaseMissing('messages', ['id' => $message->id]);
+        $this->getJson($path)->assertOk()->assertJsonPath('data.expires_at', null);
+        $this->getJson('/admin?folder=trash')->assertOk()->assertJsonPath('messages.total', 1);
+        $this->deleteJson($path.'/trash', ['expected_reset_revision' => $revision])->assertOk();
+        $this->getJson('/admin')->assertJsonPath('messages.data.0.id', $message->id);
         $this->assertDatabaseEmpty('mailbox_message_trash');
     }
 

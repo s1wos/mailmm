@@ -7,6 +7,10 @@ import { notifyMailboxSessionChanged, type CheckReason, type InboxSocket, Socket
 const requestTimeout = 15000
 const domainOptionsCacheMs = 60 * 60 * 1000
 
+function messageExpiry(message: MessageSummary) {
+    return message.expires_at === null ? Infinity : Date.parse(message.expires_at)
+}
+
 class IssuancePaused extends Error {
     constructor() { super('Выдача временных адресов приостановлена.') }
 }
@@ -115,7 +119,7 @@ export const useEmailStore = defineStore('email', () => {
     const loadingMore = ref(false)
     const moreError = ref('')
     const earliestExpiry = computed(() => messages.value.reduce(
-        (earliest, message) => Math.min(earliest, Date.parse(message.expires_at)), Infinity,
+        (earliest, message) => Math.min(earliest, messageExpiry(message)), Infinity,
     ))
     const selectedId = ref<number | null>(null)
     const detail = ref<EmailMessage | null>(null)
@@ -404,7 +408,7 @@ export const useEmailStore = defineStore('email', () => {
             const anchoredTime = anchoredNow()
             let uncertain = false
             messages.value = messages.value.filter(message => {
-                const expires = Date.parse(message.expires_at)
+                const expires = messageExpiry(message)
                 if (expires > now) return true
                 if (expires > anchoredTime) uncertain = true
                 return false
@@ -415,7 +419,7 @@ export const useEmailStore = defineStore('email', () => {
                     expiryRecoveryBoundary = { id: boundary.id, received_at: boundary.received_at }
                 }
                 inboxSnapshot = null
-            } else if (inboxSnapshot && boundary && Date.parse(boundary.expires_at) <= now) {
+            } else if (inboxSnapshot && boundary && messageExpiry(boundary) <= now) {
                 nextCursor.value = null
             }
             if (!messages.value.some(message => message.id === selectedId.value)) closeMessage()
@@ -445,8 +449,8 @@ export const useEmailStore = defineStore('email', () => {
         for (const row of rows) {
             if (!boundary || compareReceived(row, boundary) <= 0) merged.set(row.id, row)
         }
-        messages.value = [...merged.values()].filter(row => Date.parse(row.expires_at) > now).sort(compareReceived)
-        if (boundary && Date.parse(boundary.expires_at) <= now) nextCursor.value = null
+        messages.value = [...merged.values()].filter(row => messageExpiry(row) > now).sort(compareReceived)
+        if (boundary && messageExpiry(boundary) <= now) nextCursor.value = null
         inboxSnapshot = snapshot
         if (!messages.value.some(row => row.id === selectedId.value)) closeMessage()
     }

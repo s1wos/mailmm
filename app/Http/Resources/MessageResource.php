@@ -25,7 +25,7 @@ class MessageResource extends JsonResource
             'html_preview' => $html,
             'alternative_text' => $plainAlternatives ? implode("\n", $plainAlternatives) : null,
             'received_at' => $this->received_at->toISOString(),
-            'expires_at' => Message::expiresAt($this->received_at)->toISOString(),
+            'expires_at' => $this->resource->expiry()?->toISOString(),
             'forwarding' => $this->when($owner && ! $owner->is_admin, fn () => ForwardingRequests::availability($this->resource)),
             'attachments' => collect($this->attachments)->map(fn (array $file, int $index) => [
                 'filename' => $file['filename'],

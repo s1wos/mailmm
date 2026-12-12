@@ -131,7 +131,7 @@ function metricValue(count: number | null) {
     <section class="card mail-card" aria-labelledby="recent-title">
         <div class="card-heading">
             <h2 id="recent-title">Последние письма</h2>
-            <RouterLink class="text-action" to="/admin/archive">Весь архив <PanelIcon name="arrow-right" /></RouterLink>
+            <RouterLink class="text-action" to="/admin/archive?delivery=all">Весь архив <PanelIcon name="arrow-right" /></RouterLink>
         </div>
         <PanelLetters
             :letters="page.recentMessages" :is-admin="page.user.is_admin" :list-query="{ from: 'overview' }"

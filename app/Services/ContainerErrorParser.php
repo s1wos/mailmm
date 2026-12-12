@@ -48,6 +48,13 @@ class ContainerErrorParser
             return null;
         }
         [, $daemon, $body] = $record;
+        // This normal RCPT refusal stays in the SMTP log. Lookup failures still need an alert.
+        if ($daemon === 'postfix/smtpd' && preg_match(
+            '/^NOQUEUE: reject: RCPT from \S+: 550 5\.1\.1 <[^>]*>: Recipient address rejected: User unknown in virtual mailbox table(?:;|$)/',
+            $body,
+        )) {
+            return null;
+        }
         if (preg_match('/^(warning|error|fatal|panic): /i', $body, $priority)) {
             $level = match (strtolower($priority[1])) {
                 'panic' => 'emergency',

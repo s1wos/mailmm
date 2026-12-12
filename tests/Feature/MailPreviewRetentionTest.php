@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Email;
 use App\Models\Message;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -15,9 +16,11 @@ class MailPreviewRetentionTest extends TestCase
 {
     use RefreshDatabase;
 
-    #[TestWith(['disk-alias'])]
-    #[TestWith(['disk-failover'])]
-    public function test_opening_a_letter_leaves_no_private_content_in_the_file_cache_after_pruning(string $store): void
+    #[TestWith(['disk-alias', false])]
+    #[TestWith(['disk-failover', false])]
+    #[TestWith(['disk-alias', true])]
+    #[TestWith(['disk-failover', true])]
+    public function test_opening_a_letter_leaves_no_private_content_in_the_file_cache_after_pruning(string $store, bool $permanent): void
     {
         $this->freezeTime();
         $root = sys_get_temp_dir().'/mailmm-preview-'.bin2hex(random_bytes(8));
@@ -30,8 +33,12 @@ class MailPreviewRetentionTest extends TestCase
             'cache.stores.disk-failover' => ['driver' => 'failover', 'stores' => ['disk-alias']],
         ]);
         Cache::put('unrelated', 'keep', now()->addDay());
-        $owner = User::factory()->create();
-        $box = $owner->mailbox()->create(['email' => $owner->email]);
+        $owner = User::factory()->create(['is_admin' => ! $permanent]);
+        $box = $permanent ? $owner->mailbox()->create(['email' => $owner->email])
+            : Email::create(['email' => 'guest@mail.test', 'expires_at' => now()->addDay()]);
+        if (! $permanent) {
+            $this->withSession(['email_id' => $box->id]);
+        }
         $raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n"
             ."--b\r\nContent-Type: multipart/alternative; boundary=a\r\n\r\n"
             ."--a\r\nContent-Type: text/plain\r\n\r\nPrivate receipt text\r\n"
@@ -61,8 +68,13 @@ class MailPreviewRetentionTest extends TestCase
         $this->travelTo(Message::expiresAt($letter->received_at));
         $this->artisan('mail:prune')->assertSuccessful();
         $this->artisan('mail:prune-quota')->assertSuccessful();
-        Storage::disk('local')->assertMissing($path);
-        $this->assertModelMissing($letter);
+        if ($permanent) {
+            Storage::disk('local')->assertExists($path);
+            $this->assertModelExists($letter);
+        } else {
+            Storage::disk('local')->assertMissing($path);
+            $this->assertModelMissing($letter);
+        }
         $this->assertNoReceiptInCache($root.'/cache');
         self::assertSame('keep', Cache::get('unrelated'));
     }

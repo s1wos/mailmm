@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Events\MailboxFolderChanged;
 use App\Http\Controllers\Controller;
-use App\Models\Message;
 use App\Services\ForwardingRequests;
 use App\Services\MailboxNotifications;
 use App\Services\PanelMessages;
@@ -25,12 +24,12 @@ class MessageTrashController extends Controller
         return DB::transaction(function () use ($actor, $message, $expected, $trash) {
             $owner = ForwardingRequests::lockActor($actor);
             abort_if($owner->is_admin, 403);
-            $letter = PanelMessages::for($owner)->lockForUpdate()->findOrFail($message, ['id', 'email_id', 'received_at']);
+            $letter = PanelMessages::for($owner)->lockForUpdate()->findOrFail($message, ['id', 'email_id', 'received_at', 'is_permanent']);
             $box = $owner->mailbox()->activePermanent()->lockForUpdate()->findOrFail($letter->email_id);
             $state = DB::table('mailbox_inbox_states')->where('email_id', $box->id);
             $current = $state->lockForUpdate()->first();
             // Retention can expire while this request waits for another writer.
-            abort_if(Message::expiresAt($letter->received_at)->lte(now()), 404);
+            abort_if($letter->expiry()?->lte(now()) ?? false, 404);
             $key = ['owner_user_id' => $owner->id, 'message_id' => $message];
             $mark = DB::table('mailbox_message_trash')->where($key);
             $trashed = $mark->exists();

@@ -10,6 +10,7 @@ use App\Http\Middleware\EnsurePanelUser;
 use App\Http\Middleware\LimitRepeatedAction;
 use App\Http\Middleware\RedirectAuthenticatedPanelUser;
 use App\Http\Middleware\ThrottleOrdinaryUser;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Route;
 
 foreach (config('public_pages') as $key => $page) {
@@ -71,6 +72,8 @@ Route::prefix('admin')->group(function () {
             Route::post('/settings/domains', [PanelDomainController::class, 'store'])->name('panel.domains.store');
             Route::patch('/settings/domains/{domain}', [PanelDomainController::class, 'update'])
                 ->whereNumber('domain')->name('panel.domains.update');
+            Route::post('/settings/domains/{domain}/checks', [PanelDomainController::class, 'check'])
+                ->whereNumber('domain')->middleware(ThrottleRequests::with(10, 1, 'domain-check:'))->name('panel.domains.check');
             Route::patch('/settings/issuance', [PanelSettingsController::class, 'issuance'])->name('panel.settings.issuance');
             Route::put('/settings/password', [PanelSettingsController::class, 'password'])->name('panel.settings.password');
         });

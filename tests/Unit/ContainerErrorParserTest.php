@@ -31,6 +31,8 @@ class ContainerErrorParserTest extends TestCase
         yield 'postfix warning' => ['smtp', 'Nov  4 21:00:00 mx postfix/smtpd[123]: warning: TLS library problem', 'warning', 'TLS library problem'];
         yield 'postfix fatal' => ['smtp', 'Nov 21 21:00:00 mx postfix/master[1]: fatal: bind port 25: Address in use', 'critical', 'bind port 25'];
         yield 'postfix reject' => ['smtp', 'Nov 21 21:00:00 mx postfix/smtpd[123]: NOQUEUE: reject: RCPT from peer: 554 Recipient address rejected', 'warning', 'Recipient address rejected'];
+        yield 'failed recipient lookup' => ['smtp', 'Nov 21 21:00:00 mx postfix/smtpd[123]: NOQUEUE: reject: RCPT from peer[192.0.2.2]: 451 4.3.0 <a@unit.test>: Temporary lookup failure; from=<> to=<a@unit.test>', 'warning', 'Temporary lookup failure'];
+        yield 'unrelated recipient rejection' => ['smtp', 'Nov 21 21:00:00 mx postfix/smtpd[123]: NOQUEUE: reject: RCPT from peer[192.0.2.2]: 550 5.1.1 <a@unit.test>: Recipient address rejected: other error; from=<> to=<a@unit.test>', 'warning', 'other error'];
         yield 'pipe retry' => ['smtp', 'Nov 21 21:00:00 mx postfix/pipe[123]: ABC123: to=<user@unit.test>, relay=mailmm, delay=2, dsn=4.3.0, status=deferred (temporary failure)', 'warning', 'status=deferred'];
         yield 'pipe bounce' => ['smtp', 'Nov 21 21:00:00 mx postfix/pipe[123]: ABC123: to=<user@unit.test>, relay=mailmm, delay=1, dsn=5.3.0, status=bounced (command failed)', 'error', 'status=bounced'];
     }
@@ -49,6 +51,7 @@ class ContainerErrorParserTest extends TestCase
         yield ['worker', '[2026-11-21 21:00:00] production.INFO: Previous error has cleared'];
         yield ['smtp', 'Nov 21 21:00:00 mx postfix/pipe[123]: ABC123: to=<warning@example.test>, dsn=2.0.0, status=sent (delivered to command: mail:parse)'];
         yield ['smtp', 'Nov 21 21:00:00 mx postfix/smtpd[123]: connect from error.example.org[127.0.0.1]'];
+        yield 'expected unknown mailbox' => ['smtp', 'Nov 21 21:00:00 mx postfix/smtpd[123]: NOQUEUE: reject: RCPT from unknown[2001:db8::1]: 550 5.1.1 <a@unit.test>: Recipient address rejected: User unknown in virtual mailbox table; from=<b@test.example> to=<a@unit.test> proto=ESMTP helo=<peer>'];
         yield ['nginx', '[2026-11-21 21:00:00] forged.ERROR: wrong source'];
     }
 

@@ -85,7 +85,7 @@ final class ForwardingRequests
     {
         $since = self::automaticSince();
         if ($since === null || $message->is_pending || ! $message->hasOriginal() || ! $message->email_id ||
-            $message->received_at->lt($since) || Message::expiresAt($message->received_at)->isPast()) {
+            $message->received_at->lt($since) || $message->expiry()?->lte(now())) {
             return false;
         }
         $email = $lockedMailbox ?? Email::activePermanent()->whereKey($message->email_id)->lockForUpdate()->first();

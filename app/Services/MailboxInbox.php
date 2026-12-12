@@ -80,7 +80,7 @@ class MailboxInbox
     private function headers(Email $mailbox, bool $socketPreview): Builder
     {
         $query = $this->messages($mailbox)->toBase()
-            ->select(['id', 'received_at'])
+            ->select(['id', 'received_at', 'is_permanent'])
             ->selectRaw('COALESCE(json_array_length(attachments), 0) > 0 AS has_attachments');
         foreach (['from', 'subject'] as $field) {
             if ($socketPreview) {
@@ -111,7 +111,7 @@ class MailboxInbox
             'from' => $row->from,
             'subject' => $row->subject,
             'received_at' => $receivedAt->toISOString(),
-            'expires_at' => Message::expiresAt($receivedAt)->toISOString(),
+            'expires_at' => $row->is_permanent ? null : Message::expiresAt($receivedAt)->toISOString(),
             'has_attachments' => (bool) $row->has_attachments,
         ];
     }

@@ -34,6 +34,34 @@ async function expectFormFits(form) {
     expect(layout.overflow).toBeLessThanOrEqual(0)
 }
 
+test('Postfix delivers a signed DSN to the dedicated return domain outside the mailbox archive', async ({ stack, tlsSmtp }) => {
+    const id = randomUUID()
+    const vars = ['-Atq', '-v', 'id=' + id]
+    stack.sql(`WITH original AS (
+        INSERT INTO messages (recipient, "from", subject, received_at)
+        VALUES ('owner@mailmm.test', 'author@outside.test', 'Forwarded message', now()) RETURNING id
+    ) INSERT INTO mail_forwards (id, message_id, mode, destination, status, created_at, updated_at)
+        SELECT :'id', id, 'manual', 'reader@outside.test', 'accepted', now(), now() FROM original`, vars)
+    const to = stack.compose(['exec', '-T', '-u', 'www-data', 'app', 'php', '-r',
+        `require 'vendor/autoload.php';
+         $app = require 'bootstrap/app.php';
+         $app->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap();
+         echo App\\Services\\ForwardingFeedback::address($argv[1]);`, '--', id]).trim()
+    expect(to).toMatch(/@bounce\.test$/)
+    const raw = [
+        'From: mailer-daemon@outside.test', 'To: ' + to, 'MIME-Version: 1.0',
+        'Content-Type: multipart/report; report-type=delivery-status; boundary=q', '',
+        '--q', 'Content-Type: text/plain', '', 'Failed',
+        '--q', 'Content-Type: message/delivery-status', '', 'Reporting-MTA: dns; mx.outside.test', '',
+        'Final-Recipient: rfc822; reader@outside.test', 'Action: failed', 'Status: 5.1.1', '', '--q--', '',
+    ].join('\r\n')
+    const report = await tlsSmtp.sendMail({ envelope: { from: '', to }, raw })
+    expect(report.accepted).toEqual([to])
+    await expect.poll(() => stack.sql("SELECT error_code FROM mail_forwards WHERE id = :'id' AND status = 'bounced'", vars).trim(),
+        { timeout: 15_000 }).toBe('permanent_bounce')
+    expect(stack.sql("SELECT count(*) FROM messages WHERE recipient LIKE '%@bounce.test'", ['-At']).trim()).toBe('0')
+})
+
 test('a verified rule and a manual share deliver the original HTML and files to one chosen recipient', async ({ page, browser, stack }) => {
     test.setTimeout(160_000)
     await login(page, stack.url, stack.admin)
@@ -154,7 +182,7 @@ test('a message archived before originals were saved can be forwarded with its t
         ['-v', 'recipient=' + recipient, '-v', 'key=' + key, '-v', 'subject=' + subject, '-v', 'files=' + JSON.stringify(files)])
 
     await login(page, stack.url, stack.admin)
-    await page.goto(stack.url + '/admin/archive')
+    await page.goto(stack.url + '/admin/archive?delivery=all')
     await page.getByRole('link', { name: new RegExp(subject) }).click()
     await page.getByRole('button', { name: 'Переслать' }).click()
     await expect(page.getByText(/текст письма и сохранённые вложения/)).toBeVisible()

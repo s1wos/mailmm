@@ -16,7 +16,7 @@ const credentials = { email: 'new@example.test', password: 'one-use-test-passwor
 const issued = { screen: 'mailboxes', user: admin, domains: [], mailboxes: emptyList, credentials }
 
 function archive(user: PanelUser) {
-    return { screen: 'archive', user, recipient: '', listQuery: {}, messages: emptyList }
+    return { screen: 'archive', user, recipient: '', delivery: user.is_admin ? 'mailbox' : undefined, listQuery: {}, messages: emptyList }
 }
 
 const beforeExpiry = '2026-11-01T10:00:00Z'
@@ -62,7 +62,7 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
     })
 
     const { html, unmount, state } = mountSsrComponent<{
-        archiveSearch: { edit: (text: string) => void, submit: () => void }
+        archiveSearch: { edit: (text: string) => void, submit: (delivery?: 'mailbox' | 'unassigned' | 'all') => void }
         invalidateOnSubmit: (event: SubmitEvent) => void
         refreshList: () => Promise<void>
     }>(PanelPage, {}, createPinia(), router, ...plugins)
@@ -82,16 +82,60 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
         submitForm: () => state.invalidateOnSubmit({ target: { method: 'post' } } as unknown as SubmitEvent), refreshList: state.refreshList }
 }
 
-for (const path of ['/admin/archive/', '/admin/?recipient=old@example.test']) {
+for (const [path, expected] of [
+    ['/admin/archive/', '/admin/archive?search=invoice&delivery=mailbox'],
+    ['/admin/?recipient=old@example.test', '/admin/archive?search=invoice'],
+]) {
     test('archive search accepts a trailing slash at ' + path, async t => {
         const panel = await openPanel(t, path)
         await panel.respond(path, { ...archive(admin), recipient: panel.router.currentRoute.value.query.recipient ?? '' })
         panel.search.edit('invoice')
         panel.search.submit()
         await flush()
-        assert.deepEqual(panel.requests.map(request => request.path), ['/admin/archive?search=invoice'])
+        assert.deepEqual(panel.requests.map(request => request.path), [expected])
     })
 }
+
+test('archive delivery changes preserve an exact recipient, drop paging, and persist through editing and clearing search', async t => {
+    const exact = archivePath + '?recipient=old@example.test&page=2&cursor=second'
+    const panel = await openPanel(t, exact)
+    await panel.respond(exact, { ...archive(admin), delivery: 'all', recipient: 'old@example.test',
+        listQuery: { recipient: 'old@example.test', page: 2, cursor: 'second' } })
+    assert.match(await panel.html(), /aria-pressed="true"[^>]*>\s*Все\s*<\/button>/)
+
+    panel.search.submit('unassigned')
+    await flush()
+    const filtered = archivePath + '?recipient=old@example.test&delivery=unassigned'
+    assert.equal(panel.router.currentRoute.value.fullPath, filtered)
+    assert.match(await panel.html(), /Ищем письма/)
+    await panel.respond(filtered, { ...archive(admin), delivery: 'unassigned', recipient: 'old@example.test',
+        listQuery: { recipient: 'old@example.test', delivery: 'unassigned' } })
+    assert.match(await panel.html(), /aria-pressed="true"[^>]*>\s*Без ящика\s*<\/button>/)
+    panel.search.edit('new')
+    panel.search.submit()
+    await flush()
+    await panel.respond(archivePath + '?search=new&delivery=unassigned',
+        { ...archive(admin), delivery: 'unassigned', listQuery: { search: 'new', delivery: 'unassigned' } })
+    panel.search.edit('')
+    await flush()
+    await panel.respond(archivePath + '?delivery=unassigned',
+        { ...archive(admin), delivery: 'unassigned', listQuery: { delivery: 'unassigned' } })
+    assert.match(await panel.html(), /aria-pressed="true"[^>]*>\s*Без ящика\s*<\/button>/)
+    assert.deepEqual(panel.requests, [])
+})
+
+test('switching delivery during the debounce submits the current draft once', async t => {
+    const panel = await openPanel(t, archivePath)
+    await panel.respond(archivePath, archive(admin))
+    assert.match(await panel.html(), /aria-pressed="true"[^>]*>\s*В ящики\s*<\/button>/)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    panel.search.edit('invoice')
+    panel.search.submit('all')
+    await flush()
+    t.mock.timers.tick(400)
+    await flush()
+    assert.deepEqual(panel.requests.map(r => r.path), [archivePath + '?search=invoice&delivery=all'])
+})
 
 test('admin archive debounces code points, trims the query, and drops old paging after an exact recipient edit', async t => {
     const exact = '/admin?recipient=old@example.test&page=2&cursor=second'
@@ -144,7 +188,7 @@ test('typing keeps the displayed letters in place until a two-character search r
     assert.doesNotMatch(await panel.html(), /Ищем письма|Писем по этому запросу нет/)
     t.mock.timers.tick(1)
     await flush()
-    const path = archivePath + '?search=' + encodeURIComponent('па')
+    const path = archivePath + '?search=' + encodeURIComponent('па') + '&delivery=mailbox'
     assert.deepEqual(panel.requests.map(r => r.path), [path])
     const pending = await panel.html()
     assert.match(pending, /Ищем письма[\s\S]*?<\/form>/)
@@ -156,10 +200,11 @@ test('typing keeps the displayed letters in place until a two-character search r
 })
 
 test('a bookmarked search with invisible padding renders the normalized server results', async t => {
-    const path = archivePath + '?search=report%E2%80%8B'
+    const path = archivePath + '?search=report%E2%80%8B&delivery=%20unassigned%20'
     const panel = await openPanel(t, path)
-    await panel.respond(path, { ...archive(admin), listQuery: { search: 'report' } })
+    await panel.respond(path, { ...archive(admin), delivery: 'unassigned', listQuery: { search: 'report', delivery: 'unassigned' } })
     assert.match(await panel.html(), /Писем по этому запросу нет/)
+    assert.match(await panel.html(), /aria-pressed="true"[^>]*>\s*Без ящика\s*<\/button>/)
 })
 
 test('editing during a search suppresses even a late access error, allows Enter and retries the current failed search', async t => {
@@ -171,14 +216,14 @@ test('editing during a search suppresses even a late access error, allows Enter 
     await flush()
     assert.doesNotMatch(await panel.html(), /<main[^>]* inert|class="count"/)
     panel.search.edit('new')
-    await panel.respond(archivePath + '?search=old', {}, 403)
+    await panel.respond(archivePath + '?search=old&delivery=mailbox', {}, 403)
     assert.deepEqual(panel.requests, [])
     assert.doesNotMatch(await panel.html(), /У вас нет доступа|Повторить|class="count"/)
     panel.search.submit()
     panel.search.submit()
     t.mock.timers.tick(400)
     await flush()
-    const current = archivePath + '?search=new'
+    const current = archivePath + '?search=new&delivery=mailbox'
     assert.deepEqual(panel.requests.map(r => r.path), [current])
     await panel.respond(current, {}, 503)
     assert.match(await panel.html(), /Повторить/)
@@ -254,7 +299,7 @@ for (const stage of ['list', 'session']) {
         await flush()
         panel.dispatch(new Event('focus'))
         if (stage === 'session') {
-            await panel.respond(archivePath + '?search=started', { ...archive(admin), listQuery: { search: 'started' } })
+            await panel.respond(archivePath + '?search=started&delivery=mailbox', { ...archive(admin), listQuery: { search: 'started', delivery: 'mailbox' } })
         }
         panel.search.edit('x')
         if (stage === 'session') await panel.respond('/admin/session', { user: admin })
@@ -264,6 +309,15 @@ for (const stage of ['list', 'session']) {
         assert.doesNotMatch(await panel.html(), /Архив писем/)
     })
 }
+
+test('the panel retains a permanent letter without triggering an expiry refresh', async t => {
+    const panel = await openPanel(t, '/admin')
+    const row = { ...pageOfLetters(1, expiry)[0], expires_at: null }
+    await panel.respond('/admin', { ...archive(owner), serverTime: beforeExpiry, nextExpiryAt: null,
+        messages: { ...emptyList, total: 1, data: [row] } })
+    assert.match(await panel.html(), /Letter 26/)
+    assert.deepEqual(panel.requests, [])
+})
 
 for (const alreadyRefreshing of [false, true]) {
     test('clearing a draft updates the expired archive count when its refresh was ' + (alreadyRefreshing ? 'interrupted' : 'deferred'), async t => {

@@ -85,7 +85,7 @@ const archiveSearchStatus = computed(() => {
     const current = page.value
     if (!adminArchive.value || current?.screen !== 'archive') return
     if (archiveSearch.short || archiveSearch.dirty) return 'editing'
-    const differentFilter = (current.recipient || '') !== archiveSearch.recipient
+    const differentFilter = current.delivery !== archiveSearch.delivery || (current.recipient || '') !== archiveSearch.recipient
         || (!archiveSearch.recipient && (current.listQuery.search || '') !== archiveSearch.appliedSearch)
     if ((differentFilter && displayedPath.value !== path.value) || (archiveSearch.edited && changingQuery.value)) {
         return tabRefreshFailed.value ? 'failed' : 'loading'
@@ -371,7 +371,8 @@ function checkExpiry() {
     const now = mailbox.serverNow()
     let nextExpiry = Infinity
     let expired = false
-    function isCurrent(row: { expires_at: string }) {
+    function isCurrent(row: { expires_at: string | null }) {
+        if (row.expires_at === null) return true
         const expiry = Date.parse(row.expires_at)
         if (expiry > now) {
             nextExpiry = Math.min(nextExpiry, expiry)
@@ -674,6 +675,7 @@ onBeforeUnmount(() => {
             <Dashboard v-else-if="page?.screen === 'dashboard'" :page="page" />
             <Errors v-else-if="page?.screen === 'errors'" :page="page" :refresh-failed="errorRefreshFailed" />
             <Archive v-else-if="page?.screen === 'archive'" :page="page" :refresh="listRefresh" :refresh-folder="refreshFolder"
+                :delivery="archiveSearch.delivery" :short-search="archiveSearch.short"
                 :search-value="archiveSearch.value" :search-status="archiveSearchStatus" @search-input="archiveSearch.edit" @search="archiveSearch.submit"
                 @retry="refreshList" @rule-updated="page = { ...page, forwarding: $event }" />
             <Message v-else-if="page?.screen === 'message'" :page="page" :refresh-folder="refreshFolder" :read-started-at="messageReadStartedAt" />

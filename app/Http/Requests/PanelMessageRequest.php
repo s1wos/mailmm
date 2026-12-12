@@ -21,6 +21,7 @@ class PanelMessageRequest extends FormRequest
         // Omit invalid optional parameters from the return link.
         return [
             'recipient' => is_string($recipient) && mb_strlen($recipient) <= 254 ? ['string'] : ['exclude'],
+            'delivery' => in_array($this->query('delivery'), PanelArchiveRequest::DELIVERY_FILTERS, true) ? ['string'] : ['exclude'],
             'search' => is_string($archiveSearch) && mb_strlen($archiveSearch) >= 2 && mb_strlen($archiveSearch) <= 254 && ! str_contains($archiveSearch, "\0")
                 ? ['string'] : ['exclude'],
             'folder' => in_array($this->query('folder'), ['inbox', 'trash'], true) ? ['string'] : ['exclude'],

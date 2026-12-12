@@ -19,7 +19,7 @@ final class MailboxTrashPostgresTest extends TestCase
         }
     }
 
-    public function test_a_waiting_request_observes_the_committed_move_revocation_or_prune(): void
+    public function test_a_waiting_request_observes_revocation_and_can_restore_old_mail_after_pruning(): void
     {
         $owner = User::factory()->create();
         $box = $owner->mailbox()->create(['email' => $owner->email]);
@@ -43,8 +43,10 @@ final class MailboxTrashPostgresTest extends TestCase
         DB::beginTransaction();
         $letter->update(['received_at' => now()->subDays(366)]);
         $this->artisan('mail:prune')->assertSuccessful();
-        $this->assertSame(404, $this->finishWhileBlocked($owner, $path, 'DELETE', $revision));
-        $this->assertDatabaseMissing('messages', ['id' => $letter->id]);
+        // Changing received_at resets the inbox. Retry the stale request with the new revision.
+        $this->assertSame(409, $this->finishWhileBlocked($owner, $path, 'DELETE', $revision));
+        $this->deleteJson($path, ['expected_reset_revision' => (int) $state->value('reset_revision')])->assertOk();
+        $this->assertDatabaseHas('messages', ['id' => $letter->id]);
         $this->assertDatabaseEmpty('mailbox_message_trash');
     }
 

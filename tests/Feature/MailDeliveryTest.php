@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\ParallelTesting;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -96,6 +97,24 @@ class MailDeliveryTest extends TestCase
 
         self::assertSame(0, $this->deliver($new->email, self::TRACE."From: sender@example.org\n\nDirect"));
         self::assertTrue(now()->equalTo(Message::where('email_id', $new->id)->sole()->received_at));
+    }
+
+    public function test_domain_check_recipients_cannot_be_issued_and_are_searchable_in_the_archive(): void
+    {
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $longDomain = str_repeat(str_repeat('a', 63).'.', 3).str_repeat('b', 60);
+        MailboxDomain::create(['name' => $longDomain, 'issuance_enabled' => false]);
+        foreach (['mail.test' => '_abc234', $longDomain => '_'] as $domain => $name) {
+            $recipient = $name.'@'.$domain;
+            $this->postJson('/admin/mailboxes', [
+                'request_id' => (string) Str::uuid(), 'domain' => $domain, 'local_part' => $name,
+            ])->assertUnprocessable()->assertJsonValidationErrors('local_part');
+            self::assertSame(0, $this->deliver($recipient, "From: sender@example.test\r\n\r\nDelivery check"));
+            $letter = Message::where('recipient', $recipient)->sole();
+            self::assertNull($letter->email_id);
+            $this->getJson('/admin/archive?recipient='.rawurlencode($recipient))
+                ->assertOk()->assertJsonPath('messages.total', 1)->assertJsonPath('messages.data.0.id', $letter->id);
+        }
     }
 
     public function test_archive_retains_the_complete_original_and_removes_it_at_expiry(): void
@@ -229,6 +248,53 @@ class MailDeliveryTest extends TestCase
         self::assertSame(0, $this->deliver('archive@mail.test', self::TRACE.self::RAW, postfix: true));
         self::assertSame(0, Message::count());
         self::assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    public function test_delayed_permanent_delivery_still_uses_the_mailbox_open_at_smtp_acceptance(): void
+    {
+        $this->travelTo('2026-11-08 18:04:00 UTC');
+        $owner = User::factory()->create();
+        $box = $owner->mailbox()->create(['email' => 'long-lived@mail.test']);
+        $this->travelTo('2028-11-08 18:04:05 UTC');
+        $later = User::factory()->create()->mailbox()->create(['email' => 'later@mail.test']);
+        Message::created(function () {
+            // The scheduler can run after the manifest is committed but before its files are saved.
+            $this->artisan('mail:prune')->assertSuccessful();
+        });
+        foreach ([$box, $later] as $recipient) {
+            self::assertSame(0, $this->deliver($recipient->email, self::TRACE.self::RAW, postfix: true));
+        }
+        $this->artisan('mail:prune')->assertSuccessful();
+        self::assertSame($box->id, Message::retained()->sole()->email_id);
+        Storage::disk('local')->assertExists(Message::sole()->raw_path);
+    }
+
+    public function test_losing_a_pending_manifest_defers_delivery_instead_of_confirming_it(): void
+    {
+        $box = User::factory()->create()->mailbox()->create(['email' => 'pending@mail.test']);
+        Message::created(fn (Message $pending) => Message::whereKey($pending->id)->delete());
+        self::assertSame(75, $this->deliver($box->email));
+        self::assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    public function test_permanent_original_attachments_and_inbox_survive_years_of_pruning(): void
+    {
+        $owner = User::factory()->create();
+        $box = $owner->mailbox()->create(['email' => 'owner@mail.test']);
+        self::assertSame(0, $this->deliver($box->email));
+        $letter = $box->messages()->sole();
+        $this->travel(5)->years();
+        $this->artisan('mail:prune')->assertSuccessful();
+        $this->assertModelExists($letter);
+        self::assertSame(self::RAW, Storage::disk('local')->get($letter->raw_path));
+        $this->actingAs($owner)->getJson('/api/messages')->assertOk()
+            ->assertJsonPath('data.0.id', $letter->id)->assertJsonPath('data.0.expires_at', null);
+        $this->getJson("/api/messages/$letter->id")->assertOk()->assertJsonPath('data.expires_at', null);
+        $this->get("/api/messages/$letter->id/attachments/0")->assertDownload('sample.bin')->assertStreamedContent("\0\xff");
+        $this->getJson('/admin')->assertJsonPath('messages.total', 1)->assertJsonPath('nextExpiryAt', null);
+        $this->actingAs(User::factory()->create(['is_admin' => true]))->getJson('/admin')
+            ->assertJsonPath('recentMessages.0.id', $letter->id)->assertJsonPath('recentMessages.0.expires_at', null);
+        $this->getJson("/admin/messages/$letter->id")->assertOk()->assertJsonPath('letter.expires_at', null);
     }
 
     public function test_pruning_keeps_the_ownership_of_queued_mail_after_expiration_or_closure(): void
@@ -777,11 +843,11 @@ class MailDeliveryTest extends TestCase
         self::assertSame([], $event->broadcastOn());
     }
 
-    public function test_pruning_uses_inclusive_boundary_across_mailbox_types_and_preserves_empty_permanent_mailbox(): void
+    public function test_pruning_uses_inclusive_boundary_for_guests_legacy_unowned_addresses_and_unassigned_mail(): void
     {
         $guest = Email::create(['email' => 'guest@mail.test', 'expires_at' => now()->addDay()]);
-        $permanent = Email::create(['email' => 'permanent@mail.test']);
-        foreach ([$guest->email, $permanent->email, 'archive@mail.test'] as $address) {
+        $legacy = Email::create(['email' => 'legacy@mail.test']);
+        foreach ([$guest->email, $legacy->email, 'archive@mail.test'] as $address) {
             self::assertSame(0, $this->deliver($address));
         }
         $this->travel(365)->days();
@@ -791,16 +857,16 @@ class MailDeliveryTest extends TestCase
         self::assertCount(9, Storage::disk('local')->allFiles());
         $this->travel(1)->seconds();
         self::assertSame(0, Message::query()->retained()->count());
-        self::assertSame(0, $this->deliver($permanent->email, "From: new@example.org\n\nNew"));
+        self::assertSame(0, $this->deliver($legacy->email, "From: new@example.org\n\nNew"));
         $this->artisan('mail:prune')->assertSuccessful();
         self::assertSame('New', Message::sole()->body_text);
         self::assertSame([Message::sole()->raw_path], Storage::disk('local')->allFiles());
         self::assertNotNull($guest->fresh());
-        self::assertNotNull($permanent->fresh());
+        self::assertNotNull($legacy->fresh());
         $this->travel(365)->days();
         $this->artisan('mail:prune')->assertSuccessful();
         self::assertSame(0, Message::count());
         self::assertNull($guest->fresh());
-        self::assertNotNull($permanent->fresh());
+        self::assertNotNull($legacy->fresh());
     }
 }

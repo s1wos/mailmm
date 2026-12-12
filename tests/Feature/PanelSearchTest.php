@@ -61,22 +61,22 @@ class PanelSearchTest extends TestCase
         $sender = $this->letter(['from_name' => 'Bookshop RECEIPT']);
         $address = $this->letter(['from' => 'receipt@example.org']);
         $this->letter(['subject' => 'Receipt', 'is_pending' => true]);
-        $this->letter(['from_name' => 'Receipt', 'received_at' => now()->subDays(Message::RETENTION_DAYS)]);
+        $old = $this->letter(['from_name' => 'Receipt', 'received_at' => now()->subYears(2)]);
         $other = User::factory()->create();
         $this->letter(['from' => 'receipt@example.org'], $other->mailbox()->create(['email' => $other->email]));
         $this->letter(['subject' => 'ordinary', 'received_at' => now()->subDays(3)]);
 
         $results = $this->getJson('/admin?q=%20receipt%20')->assertOk()
-            ->assertJsonPath('q', 'receipt')->assertJsonPath('messages.total', 3)
+            ->assertJsonPath('q', 'receipt')->assertJsonPath('messages.total', 4)
             ->assertJsonPath('messages.data.1.from_name', 'Bookshop RECEIPT')
-            ->assertJsonPath('nextExpiryAt', Message::expiresAt($subject->received_at)->toISOString());
-        $this->assertSame([$address->id, $sender->id, $subject->id], array_column($results->json('messages.data'), 'id'));
+            ->assertJsonPath('nextExpiryAt', null);
+        $this->assertSame([$address->id, $sender->id, $subject->id, $old->id], array_column($results->json('messages.data'), 'id'));
         foreach (['%', '_', '!', '!_50%'] as $literal) {
             $this->getJson('/admin?q='.rawurlencode($literal))->assertOk()
                 ->assertJsonPath('messages.total', 1)->assertJsonPath('messages.data.0.id', $subject->id);
         }
         $this->getJson('/admin?q=nothing')->assertJsonPath('messages.total', 0)->assertJsonPath('nextExpiryAt', null);
-        $this->getJson('/admin?q=%20%20')->assertJsonPath('messages.total', 4)->assertJsonPath('q', '');
+        $this->getJson('/admin?q=%20%20')->assertJsonPath('messages.total', 5)->assertJsonPath('q', '');
         $this->box->update(['closed_at' => now()]);
         $this->getJson('/admin?q=receipt')->assertJsonPath('messages.total', 0);
     }
@@ -116,7 +116,7 @@ class PanelSearchTest extends TestCase
         $this->getJson($url.'&page=2')->assertJsonPath('messages.data.0.id', $oldest->id);
     }
 
-    public function test_expiry_reopens_the_first_search_page_with_a_fresh_count(): void
+    public function test_permanent_search_keeps_its_second_page_across_the_year_boundary(): void
     {
         $this->travelTo(now()->startOfSecond());
         $this->letter(['subject' => 'Receipt', 'received_at' => now()->subDays(Message::RETENTION_DAYS)->addSecond()]);
@@ -125,8 +125,8 @@ class PanelSearchTest extends TestCase
         }
         $next = $this->getJson('/admin?q=receipt')->assertJsonPath('messages.total', 26)->json('messages.next_page_url');
         $this->travel(1)->second();
-        $this->getJson($next)->assertJsonPath('messages.current_page', 1)->assertJsonPath('messages.total', 25)
-            ->assertJsonPath('q', 'receipt')->assertJsonCount(25, 'messages.data');
+        $this->getJson($next)->assertJsonPath('messages.current_page', 2)->assertJsonPath('messages.total', 26)
+            ->assertJsonPath('q', 'receipt')->assertJsonCount(1, 'messages.data');
     }
 
     public function test_first_pages_reuse_exact_search_totals_across_unrelated_deliveries(): void
@@ -168,12 +168,12 @@ class PanelSearchTest extends TestCase
 
     public function test_small_first_page_reads_matches_once_and_derives_exact_expiry(): void
     {
-        $oldest = $this->letter(['subject' => 'Receipt', 'received_at' => now()->subDays(2)]);
+        $this->letter(['subject' => 'Receipt', 'received_at' => now()->subDays(2)]);
         $this->letter(['subject' => 'Receipt']);
         DB::enableQueryLog();
         try {
             $this->getJson('/admin?q=receipt')->assertOk()->assertJsonPath('messages.total', 2)
-                ->assertJsonPath('nextExpiryAt', Message::expiresAt($oldest->received_at)->toISOString());
+                ->assertJsonPath('nextExpiryAt', null);
             foreach (DB::getQueryLog() as $query) {
                 $this->assertDoesNotMatchRegularExpression('/\bcount\s*\(/i', $query['query']);
             }
@@ -194,7 +194,7 @@ class PanelSearchTest extends TestCase
         $next = $this->getJson('/admin/archive?search=receipt')->assertJsonPath('messages.total', 53)->json('messages.next_page_url');
         $oldest->update(['subject' => 'Newsletter']);
         $this->getJson($next)->assertJsonPath('messages.total', 52)->assertJsonCount(25, 'messages.data')
-            ->assertJsonPath('nextExpiryAt', Message::expiresAt($secondOldest->received_at)->toISOString());
+            ->assertJsonPath('nextExpiryAt', null);
         $secondOldest->delete();
         $this->getJson($next)->assertJsonPath('messages.total', 51)->assertJsonCount(25, 'messages.data');
     }
@@ -230,7 +230,8 @@ class PanelSearchTest extends TestCase
     public function test_pruning_previously_expired_mail_keeps_the_current_archive_total(): void
     {
         $this->travelTo(now()->startOfSecond());
-        $this->letter(['received_at' => now()->subDays(Message::RETENTION_DAYS)->subSecond()]);
+        $guest = Email::create(['email' => 'temp@example.org', 'expires_at' => now()->subDays(364)]);
+        $this->letter(['received_at' => now()->subDays(Message::RETENTION_DAYS)->subSecond()], $guest);
         Message::create(['from' => 'guest@example.test', 'recipient' => 'guest@example.org',
             'received_at' => now()->subDays(Message::RETENTION_DAYS)]);
         for ($i = 0; $i < 26; $i++) {
@@ -312,6 +313,67 @@ class PanelSearchTest extends TestCase
         }
     }
 
+    public function test_admin_archive_filters_on_assignment_at_delivery_and_keeps_legacy_search_links_inclusive(): void
+    {
+        $recipient = 'old@example.test';
+        $box = Email::create(['email' => $recipient, 'expires_at' => now()->subHour()]);
+        $assigned = $this->letter(['received_at' => now()->subHours(2), 'subject' => 'Receipt'], $box);
+        $fields = ['recipient' => $recipient, 'from' => 'sender@example.org', 'received_at' => now(), 'subject' => 'Receipt'];
+        $unassigned = Message::create($fields);
+        Message::create(['is_pending' => true] + $fields);
+        $this->letter(['subject' => 'Other']);
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+
+        $this->getJson('/admin/archive')->assertOk()->assertJsonPath('delivery', 'mailbox')
+            ->assertJsonPath('messages.total', 2)->assertJsonPath('messages.data.1.id', $assigned->id);
+        $this->getJson('/admin/archive?delivery=unassigned')->assertOk()->assertJsonPath('delivery', 'unassigned')
+            ->assertJsonPath('messages.total', 1)->assertJsonPath('messages.data.0.id', $unassigned->id);
+        $this->getJson('/admin/archive?delivery=all')->assertOk()->assertJsonPath('delivery', 'all')
+            ->assertJsonPath('messages.total', 3)->assertJsonPath('listQuery.delivery', 'all');
+        foreach (['recipient=old%40example.test', 'search=Receipt'] as $filter) {
+            $url = '/admin/archive?'.$filter;
+            $this->getJson($url)->assertOk()->assertJsonPath('delivery', 'all')->assertJsonPath('messages.total', 2);
+            foreach (['mailbox' => $assigned, 'unassigned' => $unassigned] as $delivery => $letter) {
+                $this->getJson("$url&delivery=$delivery")->assertOk()->assertJsonPath('messages.total', 1)
+                    ->assertJsonPath('messages.data.0.id', $letter->id)->assertJsonPath('listQuery.delivery', $delivery);
+                $this->getJson("/admin/messages/{$letter->id}?$filter&delivery=$delivery")
+                    ->assertJsonPath('backUrl', "$url&delivery=$delivery");
+            }
+        }
+    }
+
+    public function test_archive_delivery_selection_is_validated_for_admins_and_ignored_for_owners(): void
+    {
+        $letter = $this->letter(['subject' => 'Private']);
+        Message::create(['recipient' => $this->box->email, 'from' => 'sender@example.org', 'received_at' => now()]);
+        $this->getJson('/admin?delivery=unassigned')->assertOk()->assertJsonMissingPath('delivery')
+            ->assertJsonMissingPath('listQuery.delivery')->assertJsonPath('messages.total', 1)
+            ->assertJsonPath('messages.data.0.id', $letter->id);
+        $this->getJson("/admin/messages/{$letter->id}?delivery=all")->assertJsonPath('backUrl', '/admin');
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        foreach (['delivery=unknown', 'delivery[]=all'] as $invalid) {
+            $this->getJson('/admin/archive?'.$invalid)->assertUnprocessable()->assertJsonValidationErrors('delivery');
+            $this->getJson("/admin/messages/{$letter->id}?$invalid")->assertOk()->assertJsonPath('backUrl', '/admin/archive');
+        }
+    }
+
+    public function test_delivery_selection_survives_paging_and_scopes_the_archive_cursor(): void
+    {
+        $assigned = $this->letter(['subject' => 'Receipt']);
+        $fields = ['recipient' => 'old@example.test', 'from' => 'sender@example.org', 'received_at' => now(), 'subject' => 'Receipt'];
+        Message::insert(array_fill(0, 26, $fields));
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $next = $this->getJson('/admin/archive?search=Receipt&delivery=unassigned')
+            ->assertJsonPath('messages.total', 26)->json('messages.next_page_url');
+        $second = $this->getJson($next)->assertOk()->assertJsonPath('messages.current_page', 2)
+            ->assertJsonCount(1, 'messages.data')->assertJsonPath('listQuery.delivery', 'unassigned');
+        $link = route('panel.message', ['message' => $second->json('messages.data.0.id')] + $second->json('listQuery'), false);
+        $this->getJson($link)->assertJsonPath('backUrl', $next);
+        $this->getJson(str_replace('delivery=unassigned', 'delivery=mailbox', $next))
+            ->assertJsonPath('messages.current_page', 1)->assertJsonMissingPath('listQuery.cursor')
+            ->assertJsonPath('messages.total', 1)->assertJsonPath('messages.data.0.id', $assigned->id);
+    }
+
     public function test_admin_archive_matches_literal_subject_word_prefixes_and_recipient_prefixes_across_mailboxes(): void
     {
         $subject = $this->letter(['subject' => 'Sale!_% today']);
@@ -324,7 +386,8 @@ class PanelSearchTest extends TestCase
         $this->letter(['subject' => 'Sale!X%']);
         $this->letter(['subject' => 'Sale!_X']);
         $this->letter(['subject' => 'Sale!_%', 'is_pending' => true]);
-        $this->letter(['recipient' => 'sale!_%@expired.test', 'received_at' => now()->subDays(Message::RETENTION_DAYS)]);
+        Message::create(['from' => 'sender@example.org', 'recipient' => 'sale!_%@expired.test',
+            'received_at' => now()->subDays(Message::RETENTION_DAYS)]);
 
         config(['mailbox.search_enabled' => false]);
         $this->actingAs(User::factory()->create(['is_admin' => true]));
@@ -413,7 +476,7 @@ class PanelSearchTest extends TestCase
             try {
                 $response = $this->getJson("/admin/archive?search=$search")->assertOk()
                     ->assertJsonPath('messages.total', $total)->assertJsonCount(min(25, $total), 'messages.data')
-                    ->assertJsonPath('nextExpiryAt', $total ? Message::expiresAt($oldest->received_at)->toISOString() : null);
+                    ->assertJsonPath('nextExpiryAt', null);
                 $filtered = collect(DB::getQueryLog())->filter(fn ($query) => str_contains($query['query'], 'archive_word_prefixes'));
                 self::assertCount(1, $filtered);
             } finally {

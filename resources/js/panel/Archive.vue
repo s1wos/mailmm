@@ -19,8 +19,11 @@ const props = defineProps<{
     refreshFolder?: () => Promise<boolean>
     searchValue?: string
     searchStatus?: 'editing' | 'loading' | 'failed'
+    delivery?: ArchivePage['delivery']
+    shortSearch?: boolean
 }>()
-const emit = defineEmits<{ retry: [], ruleUpdated: [rule: ForwardingRule], searchInput: [text: string], search: [] }>()
+const emit = defineEmits<{ retry: [], ruleUpdated: [rule: ForwardingRule], searchInput: [text: string], search: [delivery?: ArchivePage['delivery']] }>()
+const deliveryOptions = { mailbox: 'В ящики', unassigned: 'Без ящика', all: 'Все' }
 const router = useRouter()
 const passwordForm = usePanelForm()
 const listPath = computed(() => props.page.user.is_admin ? '/admin/archive' : '/admin')
@@ -76,6 +79,12 @@ function clearSearch() {
     <ForwardingRuleForm v-if="!page.user.is_admin && !trash && page.forwarding" :key="page.user.id" :rule="page.forwarding"
         :server-time="page.serverTime" @updated="$emit('ruleUpdated', $event)" @refresh="$emit('retry')" />
     <form v-if="page.user.is_admin || (page.searchEnabled && !trash)" class="search-form" :class="{ card: !page.user.is_admin }" role="search" method="get" :action="listPath" @submit.prevent="search">
+        <div v-if="page.user.is_admin" class="archive-delivery" role="group" aria-label="Доставка писем">
+            <button v-for="(label, key) in deliveryOptions" :key="key" type="button" class="button"
+                :aria-pressed="(delivery ?? page.delivery) === key" :disabled="shortSearch" @click="emit('search', key)">
+                {{ label }}
+            </button>
+        </div>
         <div class="search-caption">
             <label :for="filterName">{{ page.user.is_admin ? 'Поиск по теме или получателю' : 'Тема или отправитель' }}</label>
             <p v-if="page.user.is_admin" id="archive-search-hint" class="hint" role="status">

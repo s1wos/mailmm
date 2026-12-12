@@ -12,16 +12,16 @@ class MailboxDomain extends Model
 {
     public $timestamps = false;
 
-    protected $fillable = ['name', 'issuance_enabled'];
+    protected $fillable = ['name', 'issuance_enabled', 'reject_unknown'];
 
     public static function forSettings(): Collection
     {
-        return static::orderBy('name')->get(['id', 'name', 'issuance_enabled']);
+        return static::orderBy('name')->get(['id', 'name', 'issuance_enabled', 'reject_unknown']);
     }
 
     protected function casts(): array
     {
-        return ['issuance_enabled' => 'boolean'];
+        return ['issuance_enabled' => 'boolean', 'reject_unknown' => 'boolean'];
     }
 
     protected function name(): Attribute

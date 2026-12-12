@@ -21,16 +21,34 @@ mv "$host_history.new" "$host_history"
 MAILMM_SPOOL_HOSTS=$(paste -sd, "$host_history")
 export MAILMM_SPOOL_HOSTS
 
-domain_map=/etc/postfix/mailmm-domains.cf
-cat > "$domain_map" <<EOF
+write_lookup() {
+    cat > "$1" <<EOF
 hosts = $DB_HOST:$DB_PORT
 dbname = $DB_DATABASE
 user = mailmm_smtp_lookup
 password = $SMTP_LOOKUP_PASSWORD
-query = SELECT 1 FROM public.mailbox_domains WHERE name = lower('%s')
+query = $2
 EOF
-chown root:postfix "$domain_map"
-chmod 0640 "$domain_map"
+    chown root:postfix "$1"
+    chmod 0640 "$1"
+}
+
+domain_map=/etc/postfix/mailmm-domains.cf
+recipient_map=/etc/postfix/mailmm-recipients.cf
+write_lookup "$domain_map" "SELECT 1 FROM public.mailbox_domains WHERE name = lower('%s')"
+virtual_domains="proxy:pgsql:$domain_map"
+recipient_query="SELECT 1 WHERE public.mailmm_accept_recipient(lower('%s'))"
+if [ -n "${FORWARD_BOUNCE_DOMAIN:-}" ]; then
+    bounce_domain=$(php -r 'require "vendor/autoload.php"; echo App\Rules\MailboxDomainName::parse((string) getenv("FORWARD_BOUNCE_DOMAIN"));')
+    if [ -z "$bounce_domain" ]; then
+        echo "Invalid FORWARD_BOUNCE_DOMAIN" >&2
+        exit 1
+    fi
+    virtual_domains="$virtual_domains, $bounce_domain"
+    # The dedicated return domain validates signed DSNs in mail:parse.
+    recipient_query="$recipient_query OR (lower('%d') = '$bounce_domain' AND NOT EXISTS (SELECT 1 FROM public.mailbox_domains WHERE name = '$bounce_domain'))"
+fi
+write_lookup "$recipient_map" "$recipient_query"
 unset SMTP_LOOKUP_PASSWORD
 
 umask 0027
@@ -39,23 +57,17 @@ chgrp www-data bootstrap/cache/config.php
 chmod 0640 bootstrap/cache/config.php
 umask 0022
 
-virtual_domains="proxy:pgsql:$domain_map"
-if [ -n "${FORWARD_BOUNCE_DOMAIN:-}" ]; then
-    bounce_domain=$(php -r 'require "vendor/autoload.php"; echo App\Rules\MailboxDomainName::parse((string) getenv("FORWARD_BOUNCE_DOMAIN"));')
-    if [ -z "$bounce_domain" ]; then
-        echo "Invalid FORWARD_BOUNCE_DOMAIN" >&2
-        exit 1
-    fi
-    virtual_domains="$virtual_domains, $bounce_domain"
-fi
+# Match the exact envelope address used by mail:parse, without stripping +extensions.
 postconf -e "myhostname = $MX_HOST" "mydestination =" "relay_domains =" \
-    "virtual_mailbox_domains = $virtual_domains" "virtual_mailbox_maps = static:1" \
+    "virtual_mailbox_domains = $virtual_domains" "virtual_mailbox_maps = proxy:pgsql:$recipient_map" \
+    "recipient_delimiter =" "smtpd_reject_unlisted_recipient = yes" "unknown_virtual_mailbox_reject_code = 550" \
     "virtual_transport = mailmm" "mailmm_destination_recipient_limit = 1" "enable_long_queue_ids = yes" \
     "smtpd_relay_restrictions = reject_unauth_destination" \
     "message_size_limit = $message_size_limit" \
     "inet_interfaces = all" "maillog_file = /dev/stdout" "smtpd_tls_security_level = none"
 postconf -P 'smtp/inet/max_use=1'
-postconf -M 'mailmm/unix=mailmm unix - n n - - pipe flags=q null_sender=<> user=www-data argv=/usr/local/bin/php /var/www/artisan mail:parse --postfix --recipient=${recipient} --mail-from=${sender} --client-ip=${client_address} --helo=${client_helo}'
+# With flags=q a literal <> would be quoted, hiding the empty DSN sender from mail:parse.
+postconf -M 'mailmm/unix=mailmm unix - n n - - pipe flags=q null_sender= user=www-data argv=/usr/local/bin/php /var/www/artisan mail:parse --postfix --recipient=${recipient} --mail-from=${sender} --client-ip=${client_address} --helo=${client_helo}'
 if [ -r /etc/letsencrypt/live/mailmm/fullchain.pem ]; then
     postconf -e 'smtpd_tls_security_level = may' \
         'smtpd_tls_cert_file = /etc/letsencrypt/live/mailmm/fullchain.pem' \

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive } from 'vue'
+import DomainDelivery from './DomainDelivery.vue'
 import PanelHeading from './PanelHeading.vue'
 import PanelIcon from './PanelIcon.vue'
 import PanelPasswordForm from './PanelPasswordForm.vue'
@@ -14,12 +15,15 @@ const domainsPath = '/admin/settings/domains'
 const issuancePath = '/admin/settings/issuance'
 const notices = reactive<Record<string, string>>({})
 
-async function save(event: SubmitEvent, method: 'POST' | 'PATCH') {
+async function save(event: SubmitEvent, method: 'POST' | 'PATCH', previousPolicy?: boolean) {
     const form = event.currentTarget as HTMLFormElement
     const action = form.getAttribute('action')!
     delete notices[action]
     const result = await submit<{ message: string, domains?: SettingsPage['domains'] }>(event, method)
-    if (!result) return
+    if (!result) {
+        if (previousPolicy !== undefined) form.querySelector<HTMLInputElement>('.switch')!.checked = previousPolicy
+        return
+    }
     if (result.domains) emit('domainsUpdated', result.domains)
     if (method === 'POST') form.reset()
     notices[action] = result.message
@@ -31,22 +35,37 @@ async function save(event: SubmitEvent, method: 'POST' | 'PATCH') {
     <div class="settings-grid">
         <section class="card form-card domain-settings">
             <h2>Почтовые домены</h2>
-            <p class="description">Направьте MX-запись домена на <code>{{ page.mxHost }}</code> и добавьте домен. Отправьте письмо на любой его адрес и найдите полный адрес получателя в <RouterLink class="text-action" to="/admin/archive">архиве</RouterLink>. Включите выдачу, чтобы посетители могли получать новые временные адреса. Постоянный ящик можно создать в панели в обоих режимах.</p>
+            <p class="description">Направьте MX-запись домена на <code>{{ page.mxHost }}</code> и добавьте домен. Нажмите «Проверить приём» и найдите тестовое письмо в <RouterLink class="text-action" to="/admin/archive?delivery=all">архиве</RouterLink>. Для временных адресов включите выдачу вручную. Постоянный ящик можно создать в обоих режимах.</p>
+            <p class="description">На новых доменах сервер отклоняет письма, если ящик не создан, закрыт или срок его действия истёк. Если выключить эту настройку, такие письма попадут в архив. Почта для <code>postmaster</code> и действующих проверочных адресов принимается в обоих случаях.</p>
             <ul class="box-list">
                 <li v-for="domain in page.domains" :key="domain.id">
-                    <div><strong>{{ domain.name }}</strong><p class="hint">{{ domain.issuance_enabled ? 'Приём и выдача' : 'Только приём' }}</p></div>
+                    <div class="domain-info">
+                        <strong>{{ domain.name }}</strong>
+                        <span class="hint">{{ domain.issuance_enabled ? 'Приём и выдача' : 'Только приём' }}</span>
+                        <DomainDelivery v-if="page.user.is_admin" :domain="domain.name" :domain-id="domain.id" />
+                    </div>
+                    <form class="domain-policy" method="post" :action="domainsPath + '/' + domain.id" @submit.prevent="save($event, 'PATCH', domain.reject_unknown)">
+                        <label class="toggle-field">
+                            <span>Отклонять письма на несуществующие адреса</span>
+                            <input type="hidden" name="reject_unknown" value="0">
+                            <input type="checkbox" class="switch" name="reject_unknown" value="1" :checked="domain.reject_unknown"
+                                :data-test="'reject-unknown-' + domain.name" :disabled="state.pending"
+                                :aria-label="'Отклонять письма на несуществующие адреса на ' + domain.name"
+                                @change="($event.currentTarget as HTMLInputElement).form!.requestSubmit()">
+                        </label>
+                    </form>
                     <form method="post" :action="domainsPath + '/' + domain.id" @submit.prevent="save($event, 'PATCH')">
                         <input type="hidden" name="issuance_enabled" :value="domain.issuance_enabled ? '0' : '1'">
                         <button class="button secondary" type="submit" :disabled="state.pending"
                             :aria-label="(domain.issuance_enabled ? 'Остановить выдачу на ' : 'Включить выдачу на ') + domain.name">
                             {{ domain.issuance_enabled ? 'Остановить выдачу' : 'Включить выдачу' }}
                         </button>
-                        <template v-if="state.action === domainsPath + '/' + domain.id">
-                            <p v-if="state.fields.issuance_enabled" class="error" role="alert">Не удалось изменить режим домена.</p>
-                            <p v-if="state.message" class="error" role="alert">{{ state.message }}</p>
-                        </template>
-                        <p v-if="notices[domainsPath + '/' + domain.id]" class="hint" role="status">{{ notices[domainsPath + '/' + domain.id] }}</p>
                     </form>
+                    <template v-if="state.action === domainsPath + '/' + domain.id">
+                        <p v-if="state.fields.issuance_enabled || state.fields.reject_unknown" class="error" role="alert">Не удалось изменить режим домена.</p>
+                        <p v-if="state.message" class="error" role="alert">{{ state.message }}</p>
+                    </template>
+                    <p v-if="notices[domainsPath + '/' + domain.id]" class="hint" role="status">{{ notices[domainsPath + '/' + domain.id] }}</p>
                 </li>
             </ul>
             <form class="stack-form" method="post" :action="domainsPath" @input="delete notices[domainsPath]" @submit.prevent="save($event, 'POST')">
@@ -86,3 +105,11 @@ async function save(event: SubmitEvent, method: 'POST' | 'PATCH') {
         </section>
     </div>
 </template>
+
+<style scoped>
+.domain-info { flex: 1 1 17rem; min-width: 0; }
+.domain-info .hint { display: inline-block; margin: 0 .5rem; }
+.domain-policy { flex: 0 1 21rem; min-width: 0; }
+.domain-policy .toggle-field { gap: .65rem; padding: .55rem .7rem; font-size: .8rem; }
+.box-list li > p { flex: 1 0 100%; margin: 0; }
+</style>

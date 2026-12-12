@@ -32,7 +32,7 @@ interface MessageHeader {
     from: string | null
     subject: string | null
     received_at: string
-    expires_at: string
+    expires_at: string | null
 }
 
 export interface MessageSummary extends MessageHeader {

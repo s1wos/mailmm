@@ -19,10 +19,10 @@ final class PanelArchivePage
 
     private const PER_PAGE = 25;
 
-    public static function for(User $user, string $recipient, int $legacyPage, ?string $cursor, string $folder = 'inbox', string $search = '', string $archiveSearch = ''): array
+    public static function for(User $user, string $recipient, int $legacyPage, ?string $cursor, string $folder = 'inbox', string $search = '', string $archiveSearch = '', ?string $delivery = null): array
     {
         $saved = [
-            'key' => self::CACHE_PREFIX.'summary:'.hash('sha256', serialize([$user->id, $user->is_admin, $recipient, $folder, $search, $archiveSearch])),
+            'key' => self::CACHE_PREFIX.'summary:'.hash('sha256', serialize([$user->id, $user->is_admin, $recipient, $folder, $search, $archiveSearch, $delivery])),
             'position' => self::decode($cursor),
             'summary' => null,
         ];
@@ -32,7 +32,7 @@ final class PanelArchivePage
         } elseif (str_starts_with($saved['position']['stamp'] ?? '', self::CACHE_PREFIX.'snapshot:')) {
             $saved['position']['marker'] = rescue(fn () => Cache::get($saved['position']['stamp']));
         }
-        [$response, $cache] = DB::transaction(fn () => self::read($user, $recipient, $legacyPage, $cursor, $folder, $search, $archiveSearch, $saved), 3);
+        [$response, $cache] = DB::transaction(fn () => self::read($user, $recipient, $legacyPage, $cursor, $folder, $search, $archiveSearch, $delivery, $saved), 3);
         if ($cache !== []) {
             rescue(fn () => Cache::putMany($cache, 300));
         }
@@ -40,7 +40,7 @@ final class PanelArchivePage
         return $response;
     }
 
-    private static function read(User $user, string $recipient, int $legacyPage, ?string $cursor, string $folder, string $search, string $archiveSearch, array $saved): array
+    private static function read(User $user, string $recipient, int $legacyPage, ?string $cursor, string $folder, string $search, string $archiveSearch, ?string $delivery, array $saved): array
     {
         if (DB::getDriverName() === 'pgsql' && DB::transactionLevel() === 1) {
             DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -48,7 +48,7 @@ final class PanelArchivePage
         $filter = $user->is_admin ? Str::lower($recipient) : '';
         $listQuery = $filter === '' ? [] : ['recipient' => $recipient];
         $route = $user->is_admin ? 'panel.archive' : 'panel.index';
-        $scope = sprintf("panel-archive/1/%d/%d/%s\n", $user->id, $user->is_admin, hash('sha256', $filter));
+        $scope = sprintf("panel-archive/2/%d/%d/%s\n", $user->id, $user->is_admin, hash('sha256', $filter));
         $state = PanelMessages::folderState($user);
         $query = PanelMessages::archiveCandidates($user, $folder, $state['mailbox_id'] ?? null);
         if ($filter !== '') {
@@ -60,7 +60,20 @@ final class PanelArchivePage
         }
         $searchEnabled = isset($state['mailbox_id']) && config('mailbox.search_enabled');
         $search = $searchEnabled && $folder === 'inbox' ? trim($search) : '';
-        if (! $user->is_admin) {
+        if ($user->is_admin) {
+            if ($delivery !== null) {
+                $listQuery['delivery'] = $delivery;
+            }
+            // Existing recipient links and bookmarked searches span the whole archive.
+            $delivery ??= $filter !== '' || $archiveSearch !== '' ? 'all' : 'mailbox';
+            $state['delivery'] = $delivery;
+            $scope .= "delivery/$delivery\n";
+            if ($delivery === 'mailbox') {
+                $query->whereNotNull('email_id');
+            } elseif ($delivery === 'unassigned') {
+                $query->whereNull('email_id');
+            }
+        } else {
             $scope .= $folder.'/'.($state['mailbox_id'] ?? '-').'/'.($state['reset_revision'] ?? 0)."\n";
             if ($folder === 'trash') {
                 $listQuery['folder'] = $folder;
@@ -172,10 +185,10 @@ final class PanelArchivePage
             return collect();
         }
 
-        $window = (clone $query)->select(['id', 'recipient', 'from', 'from_name', 'subject', 'received_at', 'inbox_revision']);
+        $window = (clone $query)->select(['id', 'recipient', 'from', 'from_name', 'subject', 'received_at', 'is_permanent', 'inbox_revision']);
         if ($countPrefixMatches) {
             // Reuse the prefix matches for the page and its summary.
-            $window->selectRaw('count(*) over () as match_total, min(received_at) over () as oldest_match, max(id) over () as largest_match_id')
+            $window->selectRaw('count(*) over () as match_total, min(received_at) filter (where not is_permanent) over () as oldest_match, max(id) over () as largest_match_id')
                 ->withCasts(['oldest_match' => 'datetime']);
         }
         $backward = $position['backward'] ?? false;
@@ -195,18 +208,18 @@ final class PanelArchivePage
         if (isset($match->match_total)) {
             return [
                 'total' => (int) $match->match_total,
-                'expiry' => Message::expiresAt($match->oldest_match)->toISOString(),
+                'expiry' => $match->oldest_match ? Message::expiresAt($match->oldest_match)->toISOString() : null,
                 'maxId' => (int) $match->largest_match_id,
             ];
         }
         if ($rows !== null && $rows->count() <= self::PER_PAGE) {
             return [
                 'total' => $rows->count(),
-                'expiry' => $rows->isEmpty() ? null : Message::expiresAt($rows->last()->received_at)->toISOString(),
+                'expiry' => $rows->last(fn (Message $letter) => ! $letter->is_permanent)?->expiry()?->toISOString(),
                 'maxId' => (int) $rows->max('id'),
             ] + ($search ? ['maxRevision' => (int) $rows->max('inbox_revision')] : []);
         }
-        $aggregate = (clone ($published ?? $query))->selectRaw('count(*) as total, min(received_at) as received_at, max(id) as max_id');
+        $aggregate = (clone ($published ?? $query))->selectRaw('count(*) as total, min(received_at) filter (where not is_permanent) as received_at, max(id) as max_id');
         if ($search) {
             $aggregate->selectRaw('max(inbox_revision) as max_revision');
         }
@@ -218,7 +231,7 @@ final class PanelArchivePage
 
         return [
             'total' => ($base['total'] ?? 0) + (int) $summary->total,
-            'expiry' => isset($base['expiry']) ? min($base['expiry'], $expiry) : $expiry,
+            'expiry' => isset($base['expiry']) ? min($base['expiry'], $expiry ?? $base['expiry']) : $expiry,
             'maxId' => max($base['maxId'] ?? 0, (int) $summary->max_id),
         ] + ($search ? ['maxRevision' => max($base['maxRevision'] ?? 0, (int) $summary->max_revision)] : []);
     }

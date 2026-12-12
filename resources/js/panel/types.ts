@@ -13,7 +13,7 @@ export interface PanelLetterSummary {
     recipient: string
     subject: string | null
     received_at: string
-    expires_at: string
+    expires_at: string | null
 }
 
 export interface PageNavigation {
@@ -51,6 +51,7 @@ interface OwnerFolder {
 
 export interface ArchivePage extends OwnerFolder {
     screen: 'archive'
+    delivery?: 'mailbox' | 'unassigned' | 'all'
     revision?: number
     serverTime: string
     nextExpiryAt: string | null
@@ -112,7 +113,7 @@ export interface MailboxesPage {
 export interface SettingsPage {
     screen: 'settings'
     user: PanelUser
-    domains: { id: number, name: string, issuance_enabled: boolean }[]
+    domains: { id: number, name: string, issuance_enabled: boolean, reject_unknown: boolean }[]
     guestIssuanceEnabled: boolean
     mxHost: string
 }

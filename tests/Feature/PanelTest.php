@@ -63,13 +63,13 @@ class PanelTest extends TestCase
         $this->patchJson('/admin/settings/issuance', ['guest_issuance_enabled' => false])->assertOk()->assertJsonStructure(['redirect']);
         $existing = MailboxDomain::sole();
         $existing->update(['name' => 'z.test']);
-        $added = $this->postJson($url, ['name' => ' B.TEST. ', 'issuance_enabled' => true])
+        $added = $this->postJson($url, ['name' => ' B.TEST. ', 'issuance_enabled' => true, 'reject_unknown' => false])
             ->assertOk()->assertJsonPath('redirect', '/admin/settings')->assertJsonStructure(['message']);
         $domain = MailboxDomain::where('name', 'b.test')->sole();
         $this->assertFalse($domain->issuance_enabled);
         $domains = [
-            ['id' => $domain->id, 'name' => 'b.test', 'issuance_enabled' => false],
-            ['id' => $existing->id, 'name' => 'z.test', 'issuance_enabled' => true],
+            ['id' => $domain->id, 'name' => 'b.test', 'issuance_enabled' => false, 'reject_unknown' => true],
+            ['id' => $existing->id, 'name' => 'z.test', 'issuance_enabled' => true, 'reject_unknown' => false],
         ];
         $added->assertJsonPath('domains', $domains);
         $this->getJson('/admin/settings')->assertOk()->assertJsonPath('domains', $domains);
@@ -87,6 +87,92 @@ class PanelTest extends TestCase
         $this->getJson('/api/email/options')->assertOk()->assertJsonMissing(['domain' => 'b.test']);
         $this->post($url, ['name' => 'c.test'])->assertRedirect('/admin/settings')->assertSessionHas('status');
         $this->patch($url.'/'.$domain->id, ['issuance_enabled' => 1])->assertRedirect('/admin/settings')->assertSessionHas('status');
+    }
+
+    public function test_recipient_policy_is_an_independent_admin_setting_and_old_forms_preserve_it(): void
+    {
+        $domain = MailboxDomain::sole();
+        $url = '/admin/settings/domains/'.$domain->id;
+        $this->patchJson($url, ['reject_unknown' => true])->assertUnauthorized();
+        $this->actingAs(User::factory()->create())->patchJson($url, ['reject_unknown' => true])->assertForbidden();
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $this->patchJson($url, [])->assertUnprocessable();
+        $this->patchJson($url, ['reject_unknown' => 'oops'])->assertUnprocessable()->assertJsonValidationErrors('reject_unknown');
+        $this->patchJson($url, ['reject_unknown' => '1'])->assertOk()
+            ->assertJsonPath('domains.0.reject_unknown', true)->assertJsonPath('domains.0.issuance_enabled', true);
+        $this->patch($url, ['issuance_enabled' => 0])->assertRedirect('/admin/settings');
+        $this->assertTrue($domain->fresh()->reject_unknown);
+        $this->patchJson($url, ['reject_unknown' => false])->assertOk()
+            ->assertJsonPath('domains.0.reject_unknown', false)->assertJsonPath('domains.0.issuance_enabled', false);
+        $this->patchJson($url, ['issuance_enabled' => true])->assertOk()->assertJsonPath('domains.0.reject_unknown', false);
+    }
+
+    public function test_only_admins_can_register_a_server_chosen_delivery_check_for_thirty_minutes(): void
+    {
+        $this->freezeSecond();
+        $domain = MailboxDomain::create(['name' => 'Check.Test']);
+        $path = '/admin/settings/domains/'.$domain->id.'/checks';
+        $this->postJson($path)->assertUnauthorized();
+        $this->actingAs(User::factory()->create())->postJson($path)->assertForbidden();
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $this->postJson($path, [], ['X-Panel-User' => '0'])->assertConflict();
+        $this->postJson('/admin/settings/domains/999999/checks')->assertNotFound();
+        $this->assertDatabaseCount('mailbox_domain_checks', 0);
+
+        $response = $this->postJson($path, ['recipient' => 'other@check.test', 'expires_at' => now()->addDay()])
+            ->assertOk()->assertHeaderContains('Cache-Control', 'no-store');
+        $recipient = $response->json('recipient');
+        $response->assertJsonPath('serverTime', now()->toISOString());
+        $this->assertMatchesRegularExpression('/^_[a-z2-7]{15}@check\.test$/', $recipient);
+        $this->assertSame(now()->addMinutes(30)->timestamp, strtotime($response->json('expires_at')));
+        $this->assertDatabaseHas('mailbox_domain_checks', [
+            'recipient' => $recipient, 'expires_at' => now('UTC')->addMinutes(30)->toDateTimeString(),
+        ]);
+        $this->travel(1)->minute();
+        $next = $this->postJson($path)->assertOk()->json('recipient');
+        $this->assertNotSame($recipient, $next);
+        $this->assertDatabaseCount('mailbox_domain_checks', 2);
+        $this->assertDatabaseCount('emails', 0);
+        $this->travel(29)->minutes();
+        $this->artisan('schedule:test', ['--name' => 'mail:prune-domain-checks'])->assertSuccessful();
+        $this->assertDatabaseMissing('mailbox_domain_checks', ['recipient' => $recipient]);
+        $this->assertDatabaseHas('mailbox_domain_checks', ['recipient' => $next]);
+    }
+
+    public function test_checks_fit_the_longest_domains_and_allow_renewing_the_only_possible_address(): void
+    {
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $longest = str_repeat(str_repeat('a', 63).'.', 3).str_repeat('b', 60);
+        $domain = MailboxDomain::create(['name' => $longest]);
+        $path = '/admin/settings/domains/'.$domain->id.'/checks';
+        $this->postJson($path)->assertOk()->assertJsonPath('recipient', '_@'.$longest);
+        $this->travel(5)->minutes();
+        $this->postJson($path)->assertOk()->assertJsonPath('recipient', '_@'.$longest);
+        $this->assertDatabaseCount('mailbox_domain_checks', 1);
+        $this->assertDatabaseHas('mailbox_domain_checks', [
+            'recipient' => '_@'.$longest, 'expires_at' => now('UTC')->addMinutes(30)->toDateTimeString(),
+        ]);
+
+        $domain = MailboxDomain::create(['name' => substr($longest, 1)]);
+        $path = '/admin/settings/domains/'.$domain->id.'/checks';
+        $first = $this->postJson($path)->assertOk()->json('recipient');
+        $second = $this->postJson($path)->assertOk()->json('recipient');
+        $this->assertNotSame($first, $second);
+        $this->assertSame(254, strlen($second));
+        $this->assertSame('@'.$domain->name, substr($second, 2));
+    }
+
+    public function test_check_creation_is_bounded_per_administrator_and_does_not_block_domain_settings(): void
+    {
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $url = '/admin/settings/domains/'.MailboxDomain::sole()->id;
+        for ($i = 0; $i < 10; $i++) {
+            $this->postJson($url.'/checks')->assertOk();
+        }
+        $this->postJson($url.'/checks')->assertTooManyRequests();
+        $this->assertDatabaseCount('mailbox_domain_checks', 10);
+        $this->patchJson($url, ['reject_unknown' => true])->assertOk();
+        $this->actingAs(User::factory()->create(['is_admin' => true]))->postJson($url.'/checks')->assertOk();
     }
 
     public function test_admin_cannot_register_the_configured_bounce_domain_for_mailboxes(): void
@@ -343,7 +429,7 @@ class PanelTest extends TestCase
             'attachments' => [['path' => 'mail/file', 'filename' => 'doc.txt', 'mime' => 'text/plain', 'size' => 7]]]);
         $url = "/admin/messages/{$unknown->id}";
         $this->actingAs($owner)->getJson('/admin')->assertJsonPath('messages.data.0.subject', 'My inbox')->assertJsonCount(1, 'messages.data')
-            ->assertJsonPath('messages.data.0.expires_at', now()->addDays(365)->toISOString())
+            ->assertJsonPath('messages.data.0.expires_at', null)
             ->assertJsonPath('serverTime', now()->toISOString());
         $this->getJson("/admin/messages/{$mine->id}")->assertOk()->assertJsonPath('letter.subject', 'My inbox');
         $this->get($url)->assertNotFound();
@@ -403,8 +489,8 @@ class PanelTest extends TestCase
         $box = $owner->mailbox()->create(['email' => $owner->email]);
         $message = ['recipient' => $owner->email, 'from' => 'sender@example.test'];
         $oldest = now()->subDays(365)->addMinute();
-        $laterExpiry = now()->addDays(365)->toISOString();
-        $box->messages()->create($message + ['received_at' => $oldest]);
+        // An earlier delivery to the same address had no mailbox and has a finite lifetime.
+        Message::create($message + ['received_at' => $oldest]);
         for ($n = 0; $n < 25; $n++) {
             $box->messages()->create($message + ['received_at' => now()]);
         }
@@ -417,13 +503,33 @@ class PanelTest extends TestCase
             ->assertJsonPath('nextExpiryAt', now()->addMinute()->toISOString());
         $next = $first->json('messages.next_page_url');
         $this->getJson($next)->assertJsonCount(1, 'messages.data')->assertJsonPath('messages.total', 26);
-        $this->actingAs($owner)->getJson('/admin')->assertJsonPath('nextExpiryAt', now()->addMinute()->toISOString());
+        $this->actingAs($owner)->getJson('/admin')->assertJsonPath('nextExpiryAt', null);
         $this->travel(1)->minute();
         $this->getJson('/admin')->assertJsonPath('messages.total', 25)->assertJsonPath('messages.next_page_url', null)
-            ->assertJsonPath('nextExpiryAt', $laterExpiry);
+            ->assertJsonPath('nextExpiryAt', null);
         $this->actingAs($admin)->getJson($next)
             ->assertJsonCount(0, 'messages.data')->assertJsonPath('messages.total', 25)
-            ->assertJsonPath('messages.last_page', 1)->assertJsonPath('nextExpiryAt', $laterExpiry);
+            ->assertJsonPath('messages.last_page', 1)->assertJsonPath('nextExpiryAt', null);
+    }
+
+    public function test_permanent_messages_never_mask_the_next_archive_expiry(): void
+    {
+        $this->freezeTime();
+        $box = User::factory()->create()->mailbox()->create(['email' => 'owner@example.test']);
+        $fields = ['recipient' => $box->email, 'from' => 'sender@example.test', 'subject' => 'mixed'];
+        $box->messages()->create($fields + ['received_at' => now()->subYears(2)]);
+        Message::create($fields + ['received_at' => now()->subDays(365)->addMinute()]);
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $url = '/admin/archive?search=mixed';
+        $this->getJson($url)->assertJsonPath('messages.total', 2)
+            ->assertJsonPath('nextExpiryAt', now()->addMinute()->toISOString());
+        foreach (range(1, 26) as $i) {
+            $box->messages()->create($fields + ['received_at' => now()]);
+        }
+        $this->getJson($url)->assertJsonPath('messages.total', 28)
+            ->assertJsonPath('nextExpiryAt', now()->addMinute()->toISOString());
+        $this->travel(1)->minute();
+        $this->getJson($url)->assertJsonPath('messages.total', 27)->assertJsonPath('nextExpiryAt', null);
     }
 
     public function test_archive_cursor_keeps_ties_and_navigation_stable_without_recounting_or_using_offset(): void
@@ -539,7 +645,7 @@ class PanelTest extends TestCase
             $fields = ['recipient' => 'archive@example.test', 'from' => 'sender@example.test', 'received_at' => now()];
             Message::insert(array_fill(0, 51, $fields));
             $first = $this->actingAs(User::factory()->create(['is_admin' => true]))
-                ->getJson('/admin/archive')->assertJsonPath('messages.total', 51);
+                ->getJson('/admin/archive?delivery=all')->assertJsonPath('messages.total', 51);
             DB::enableQueryLog();
             $this->getJson($first->json('messages.next_page_url'))->assertJsonPath('messages.total', 51);
             foreach (DB::getQueryLog() as $query) {

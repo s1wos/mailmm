@@ -23,7 +23,9 @@ class PruneMail extends Command
     {
         $cutoff = now()->subDays(Message::RETENTION_DAYS)->format('Y-m-d H:i:s.u');
         $failed = 0;
-        $expired = Message::query()->where('received_at', '<=', $cutoff);
+        // A delayed permanent delivery can have an old SMTP timestamp but a brand new pending write.
+        $expired = Message::query()->where('received_at', '<=', $cutoff)
+            ->whereRaw('(NOT is_permanent OR (is_pending AND updated_at <= ?))', [$cutoff]);
         $after = null;
         do {
             $rows = new Collection;

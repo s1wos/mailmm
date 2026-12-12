@@ -53,7 +53,7 @@ test('the mailbox owner sees their own inbox without the administrator search or
     assert.match(html, /owner@example\.test/)
     assert.match(html, /Тема или отправитель/)
     assert.match(html, /name="q"/)
-    assert.doesNotMatch(html, /Поиск по теме или получателю|recipient-cell/)
+    assert.doesNotMatch(html, /Поиск по теме или получателю|recipient-cell|Без ящика|В ящики/)
 })
 
 test('refreshing the same owner inbox preserves an unsubmitted search', async () => {
@@ -129,6 +129,7 @@ test('the overview shows UTC days, accessible daily counts, and the share delive
     assert.match(html, /--percent:\s*75%/)
     assert.match(html, /Пользователи онлайн[\s\S]*?class="metric-value">17</)
     assert.match(html, /href="\/admin\/messages\/37\?from=overview"/)
+    assert.match(html, /href="\/admin\/archive\?delivery=all"[^>]*>Весь архив/)
 })
 
 test('the panel places formatted mail inside a script-disabled frame', async () => {

@@ -164,6 +164,10 @@ input::placeholder { color: #71798d; }
 input[aria-invalid=true]:not([type=hidden]):not([type=checkbox]):not(:focus), select[aria-invalid=true]:not(:focus) { border-color: #a52f34; }
 input:not([type=hidden]):not([type=checkbox]):focus-visible, select:focus-visible { border-color: var(--mm-focus, var(--primary)); }
 .search-form { margin-bottom: 1rem; }
+.archive-delivery { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .9rem; }
+.archive-delivery .button { min-width: 44px; min-height: 44px; padding: .5rem .8rem; color: var(--muted); background: transparent; }
+.archive-delivery .button[aria-pressed=true] { color: white; background: var(--primary); }
+.archive-delivery .button[aria-pressed=false]:hover:not(:disabled) { color: var(--primary); background: var(--soft); }
 .search-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: .125rem .75rem; margin-bottom: .375rem; }
 .search-caption :is(label, .hint) { margin: 0; }
 .search-caption .text-action { display: inline; padding: 0; background: transparent; font: inherit; text-decoration: underline; }

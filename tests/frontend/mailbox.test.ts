@@ -504,6 +504,25 @@ test('refreshes expanded pages when a delayed letter arrives below the first pag
     assert.equal(store.nextCursor, null)
 })
 
+test('a permanent letter survives both a delivery delta and the clock advancing', async t => {
+    const store = useEmailStore()
+    let updated = false
+    const permanent = { ...first, expires_at: null }
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+        const headers = { 'X-Mailbox-Id': '1', 'X-Inbox-Snapshot': updated ? 'new' : 'old' }
+        if (url === '/api/email') return Response.json({ data: permanent }, { headers })
+        const history = url === '/api/messages?cursor=history'
+        const row = { ...message, id: updated ? 3 : history ? 1 : 2, expires_at: null }
+        return Response.json({ data: [row], meta: { next_cursor: updated || history ? null : 'history', delta: updated } }, { headers })
+    })
+    await store.refresh()
+    await store.loadMore()
+    updated = true
+    await store.refresh()
+    store.expire(Date.parse('2100-01-01T00:00:00Z'))
+    assert.deepEqual(store.messages.map(m => m.id), [3, 2, 1])
+})
+
 test('an HTTP refresh resumes a burst from its old snapshot and applies it atomically', async t => {
     const item = (id: number) => ({ ...message, id })
     const changed = (ids: number[], cursor: string | null) => Response.json(
