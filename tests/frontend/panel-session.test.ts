@@ -5,7 +5,7 @@ import { createPinia } from 'pinia'
 import type { Plugin } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { panelRoutes } from '../../resources/js/panel/routes.ts'
-import type { PanelUser } from '../../resources/js/panel/types.ts'
+import type { ArchivePage, PanelUser } from '../../resources/js/panel/types.ts'
 import { loadComponent, loadModule, mountSsrComponent } from './vueFixture.ts'
 
 const admin = { id: 1, email: 'admin@example.test', is_admin: true }
@@ -66,6 +66,7 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
         invalidateOnSubmit: (event: SubmitEvent) => void
         refreshList: () => Promise<void>
         domainsVisible: { value: boolean }
+        page: { value: ArchivePage }
     }>(PanelPage, {}, createPinia(), router, ...plugins)
     t.after(() => {
         unmount()
@@ -80,7 +81,7 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
         await flush()
     }
     return { router, html, respond, requests, search: state.archiveSearch, dispatch: (event: Event) => events.dispatchEvent(event),
-        domainsVisible: state.domainsVisible,
+        domainsVisible: state.domainsVisible, page: state.page,
         submitForm: () => state.invalidateOnSubmit({ target: { method: 'post' } } as unknown as SubmitEvent), refreshList: state.refreshList }
 }
 
@@ -374,6 +375,27 @@ async function openRealtimePanel(t: TestContext, path = '/admin') {
     const panel = await openPanel(t, path, app => { app.provide(realtimeKey, { echo }) })
     return { ...panel, ready: (grant?: Grant) => ready(grant), disconnect: () => connectionChanged('disconnected'), listeners, echo }
 }
+
+const ownerState = { mailbox_id: 8, can_manage_trash: true, reset_revision: 2, revision: 7 }
+const ownerInbox = { ...archive(owner), ...ownerState, folder: 'inbox', serverTime: beforeExpiry, nextExpiryAt: null }
+
+test('a late inbox read cannot undo a verified rule or carry it over to a new mailbox', async t => {
+    const panel = await openRealtimePanel(t)
+    const pending = { status: 'pending', version: 1, sending_enabled: true, destination: 'to@example.test' }
+    const inbox = { ...ownerInbox, forwarding: pending }
+    await panel.respond('/admin', inbox)
+    panel.ready()
+    await panel.respond('/admin/session?folder=1', { user: owner, ...ownerState })
+    panel.submitForm()
+    panel.listeners.get('.message.received')!({ id: 26 })
+    panel.page.value = { ...panel.page.value, forwarding: { ...panel.page.value.forwarding!, status: 'active', version: 2 } }
+    await panel.respond('/admin', { ...inbox, revision: 8, messages: { ...emptyList, total: 1, data: pageOfLetters(1, later) } })
+    assert.match(await panel.html(), /Включена/)
+    assert.match(await panel.html(), /Letter 26/)
+    panel.listeners.get('.message.received')!({ id: 27 })
+    await panel.respond('/admin', { ...inbox, mailbox_id: 9 })
+    assert.match(await panel.html(), /Ожидает подтверждения/)
+})
 
 test('the owner inbox renews an expired grant on a connected socket and recovers mail from the gap', async t => {
     const panel = await openRealtimePanel(t)

@@ -187,13 +187,24 @@ async function contentReady(focus = true) {
     finishScrollRestoration(target)
 }
 
+function showPage(data: PanelPageData) {
+    const current = page.value
+    // A delivery can start a read while the owner is saving a forwarding rule.
+    if (data.screen === 'archive' && current?.screen === 'archive' && data.mailbox_id
+        && data.mailbox_id === current.mailbox_id && sameAccount(data.user, current.user)
+        && current.forwarding && data.forwarding && current.forwarding.version > data.forwarding.version) {
+        data.forwarding = current.forwarding
+    }
+    page.value = data
+}
+
 function applyResponse(data: PanelPageData) {
     displayedPath.value = path.value
     correctionHeight.value = undefined
     if (data.user?.is_admin && panelTabs.includes(path.value) && !(data.screen === 'mailboxes' && data.credentials)) {
         tabCache.set(path.value, { data, fetchedAt: Date.now() })
     }
-    page.value = data
+    showPage(data)
 }
 
 function invalidateOnSubmit(event: SubmitEvent) {
@@ -327,7 +338,7 @@ function goToLastPage(data: PanelPageData) {
     const last = list.last_page
     // Remove obsolete rows immediately but keep their space until the replacement page arrives.
     correctionHeight.value = main.value?.offsetHeight
-    page.value = data
+    showPage(data)
     tabCache.delete(route.path)
     const cursor = data.screen === 'archive' ? undefined : route.query.cursor
     void router.replace({ path: route.path, query: { ...route.query, page: last > 1 ? last : undefined, cursor }, hash: route.hash })
@@ -682,7 +693,7 @@ onBeforeUnmount(() => {
                 :delivery="archiveSearch.delivery" :short-search="archiveSearch.short"
                 :search-value="archiveSearch.value" :search-recipient="archiveSearch.recipient" :search-status="archiveSearchStatus"
                 @search-input="archiveSearch.edit" @search="archiveSearch.submit"
-                @retry="refreshList" @rule-updated="page = { ...page, forwarding: $event }" />
+                @retry="refreshList" @rule-updated="showPage({ ...page, forwarding: $event })" />
             <Message v-else-if="page?.screen === 'message'" :page="page" :refresh-folder="refreshFolder" :read-started-at="messageReadStartedAt" />
             <Mailboxes v-else-if="page?.screen === 'mailboxes'" :key="mailboxFormKey" :page="page" :awaiting-page="changingQuery" @navigate="openReceipt"
                 @credentials-issued="page = { ...page, credentials: $event }" />
