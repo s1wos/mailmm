@@ -67,6 +67,23 @@ class ForwardingRequestsTest extends TestCase
         $this->actingAs($owner)->postJson($url, $data)->assertNotFound();
     }
 
+    public function test_manual_forwarding_reserves_nothing_before_its_start_time(): void
+    {
+        $start = now()->addHour();
+        config(['forwarding.manual_enabled' => true, 'forwarding.manual_enabled_at' => $start->toISOString()]);
+        $owner = $this->owner();
+        $url = '/admin/messages/'.$this->letter($owner)->id;
+        $data = ['to' => 'reader@example.org', 'request_id' => (string) Str::uuid()];
+        $this->actingAs($owner)->getJson($url)->assertJsonPath('letter.forwarding.available', false);
+        $this->postJson($url.'/forwards', $data)->assertUnprocessable()->assertJsonPath('code', 'mode_disabled');
+        $this->assertDatabaseEmpty('forwarding_quota_buckets');
+        $this->assertDatabaseEmpty('mail_forwards');
+        $this->assertDatabaseEmpty('jobs');
+
+        $this->travelTo($start);
+        $this->postJson($url.'/forwards', $data)->assertAccepted();
+    }
+
     public function test_known_ingress_rejection_leaves_the_manual_quota_available_for_a_deferred_check(): void
     {
         config(['forwarding.manual_enabled' => true, 'forwarding.limits.manual_per_user' => 1]);
@@ -405,6 +422,24 @@ class ForwardingRequestsTest extends TestCase
         $this->postJson(self::RULE.'/resend', compact('version'))->assertForbidden();
         $this->postJson(self::RULE.'/verify', ['version' => $version, 'code' => '123456'])->assertForbidden();
         $this->deleteJson(self::RULE, compact('version'))->assertOk()->assertJsonPath('forwarding.status', 'disabled');
+    }
+
+    public function test_scheduled_automatic_forwarding_saves_the_address_without_issuing_a_code_early(): void
+    {
+        $start = now()->addHour();
+        config(['forwarding.auto_enabled' => true, 'forwarding.auto_enabled_at' => $start->toISOString()]);
+        $setup = ['to' => 'reader@example.org', 'current_password' => 'password', 'version' => 0];
+        $version = $this->actingAs($this->owner())->putJson(self::RULE, $setup)->assertOk()
+            ->assertJsonPath('forwarding.sending_enabled', false)->assertJsonPath('forwarding.status', 'pending')
+            ->assertJsonPath('forwarding.resend_at', null)->json('forwarding.version');
+        $this->assertNull(MailboxForwardingRule::sole()->code_hash);
+        $this->postJson(self::RULE.'/resend', compact('version'))->assertForbidden();
+        $this->assertDatabaseEmpty('forwarding_quota_buckets');
+        $this->assertDatabaseEmpty('jobs');
+
+        $this->travelTo($start);
+        $this->postJson(self::RULE.'/resend', compact('version'))->assertOk()->assertJsonPath('forwarding.sending_enabled', true);
+        $this->assertDatabaseCount('jobs', 1);
     }
 
     public function test_an_address_saved_during_pause_can_be_verified_after_sending_is_enabled(): void

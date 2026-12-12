@@ -11,6 +11,7 @@ use App\Models\Message;
 use App\Models\User;
 use App\Rules\ForwardingAddress;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -20,7 +21,7 @@ final class ForwardingRequests
 {
     public static function availability(Message $message): array
     {
-        $reason = config('forwarding.manual_enabled') ? ($message->forwarding_context['blocked_reason'] ?? null) : 'mode_disabled';
+        $reason = self::manualEnabled(now()) ? ($message->forwarding_context['blocked_reason'] ?? null) : 'mode_disabled';
 
         return ['available' => $reason === null, 'reason' => $reason,
             'content' => $message->hasOriginal() ? 'original' : 'archive'];
@@ -67,14 +68,27 @@ final class ForwardingRequests
         return $user;
     }
 
+    public static function manualEnabled(CarbonInterface $at): bool
+    {
+        $since = config('forwarding.manual_enabled_at');
+
+        return config('forwarding.manual_enabled') && ($since === null || $since === '' || self::enabledSince($since)?->lte($at));
+    }
+
     public static function automaticSince(): ?CarbonImmutable
     {
-        $since = config('forwarding.auto_enabled_at');
-        if (! config('forwarding.auto_enabled') || ! is_string($since) || trim($since) === '') {
+        return config('forwarding.auto_enabled') ? self::enabledSince(config('forwarding.auto_enabled_at')) : null;
+    }
+
+    private static function enabledSince(mixed $since): ?CarbonImmutable
+    {
+        if (! is_string($since) || trim($since) === '') {
             return null;
         }
         try {
-            return CarbonImmutable::parse($since, 'UTC');
+            $start = CarbonImmutable::parse($since, 'UTC');
+
+            return $start->isFuture() ? null : $start;
         } catch (\Exception) {
             return null;
         }

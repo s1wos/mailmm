@@ -10,7 +10,6 @@ use App\Models\MailboxForwardingRule;
 use App\Models\MailForward;
 use App\Models\Message;
 use App\Models\User;
-use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
@@ -153,13 +152,7 @@ class ForwardingDelivery
             throw new ForwardingFailure('delivery_expired');
         }
         if ($op->mode === 'manual') {
-            $since = config('forwarding.manual_enabled_at');
-            try {
-                $enabled = config('forwarding.manual_enabled') && (! $since || $op->created_at->gte(CarbonImmutable::parse($since, 'UTC')));
-            } catch (\InvalidArgumentException) {
-                $enabled = false;
-            }
-            if (! $enabled) {
+            if (! ForwardingRequests::manualEnabled($op->created_at)) {
                 throw new ForwardingFailure('mode_disabled', 'cancelled');
             }
             if (! $user || (! $user->is_admin && (! $box || $box->owner_user_id !== $user->id))) {
