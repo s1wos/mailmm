@@ -107,6 +107,32 @@ test('restoring the oldest of 33 letters reappears beyond the first page of a fu
     assert.equal(store.nextCursor, null)
 })
 
+test('restoring the last visible letter in a partially expanded inbox leaves no gap at the cursor', async t => {
+    const ids = [6, 5, 4, 3, 2, 1]
+    let epoch = 0
+    t.mock.method(globalThis, 'fetch', (url: string) => {
+        const options = { headers: headers('snapshot-' + epoch) }
+        if (url === '/api/email') return Response.json({ data: box }, options)
+        const before = Number(new URL(url, 'http://mail.test').searchParams.get('cursor') ?? Infinity)
+        const remaining = ids.filter(id => id < before && !(epoch === 1 && id === 3))
+        const next = remaining.length > 2 ? String(remaining[1]) : null
+        return Response.json(page(remaining.slice(0, 2), next, epoch), options)
+    })
+    const store = useEmailStore()
+    await store.refresh()
+    await store.loadMore()
+    assert.deepEqual(store.messages.map(row => row.id), [6, 5, 4, 3])
+    epoch = 1
+    await store.rereadFolder()
+    assert.ok(!store.messages.some(row => row.id === 3))
+    epoch = 2
+    store.folderChanged(epoch)
+    await store.refresh()
+    await store.loadMore()
+    assert.deepEqual(store.messages.map(row => row.id), ids)
+    assert.equal(store.nextCursor, null)
+})
+
 test('a stale socket continuation switches to one fresh HTTP read', async t => {
     let moved = false
     const reads: string[] = []

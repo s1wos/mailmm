@@ -482,10 +482,10 @@ export const useEmailStore = defineStore('email', () => {
             const oldest = expanded ? expiryRecoveryBoundary ?? messages.value.at(-1) : messages.value.find(row => row.id === selectedId.value)
             next = page.meta.next_cursor
             const boundaryIndex = oldest && !fullyExpanded ? page.data.findIndex(row => compareReceived(row, oldest) >= 0) : -1
-            if (expanded && boundaryIndex >= 0) {
-                const visibleCount = page.data[boundaryIndex].id === oldest?.id ? boundaryIndex + 1 : boundaryIndex
-                rows.push(...page.data.slice(0, visibleCount))
-                if (visibleCount < page.data.length) next = boundaryCursor
+            // If the boundary letter moved to trash, keep the full page and its matching cursor.
+            if (expanded && boundaryIndex >= 0 && page.data[boundaryIndex].id === oldest?.id) {
+                rows.push(...page.data.slice(0, boundaryIndex + 1))
+                if (boundaryIndex + 1 < page.data.length) next = boundaryCursor
             } else {
                 rows.push(...page.data)
             }
