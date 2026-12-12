@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PanelHeading from './PanelHeading.vue'
+import PanelAddress from './PanelAddress.vue'
 import PanelIcon from './PanelIcon.vue'
 import PanelPagination from './PanelPagination.vue'
 import { formatCount, formatTimestamp } from './format'
@@ -26,7 +27,7 @@ defineEmits<{ refresh: [] }>()
             <li v-for="box in page.mailboxes.data" :key="box.id">
                 <div class="box-address">
                     <span class="tile-icon lilac"><PanelIcon name="inbox" /></span>
-                    <RouterLink :to="{ path: '/admin/archive', query: { recipient: box.email } }">{{ box.email }}</RouterLink>
+                    <RouterLink :to="{ path: '/admin/archive', query: { recipient: box.email } }"><PanelAddress :address="box.email" /></RouterLink>
                 </div>
                 <dl class="box-facts">
                     <div>

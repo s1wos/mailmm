@@ -1,7 +1,9 @@
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import type { AddressChoice, EmailMessage, Mailbox, MailboxDomainOption, MessagePage, MessageSummary } from '../model/types'
 import { csrfHeaders } from '../csrf.ts'
+import { MailboxError } from '../i18n/mailboxErrors.ts'
+import { locale } from '../locale.ts'
 import { notifyMailboxSessionChanged, type CheckReason, type InboxSocket, SocketError } from '../mailboxSocket.ts'
 
 const requestTimeout = 15000
@@ -11,56 +13,62 @@ function messageExpiry(message: MessageSummary) {
     return message.expires_at === null ? Infinity : Date.parse(message.expires_at)
 }
 
-class IssuancePaused extends Error {
-    constructor() { super('Выдача временных адресов приостановлена.') }
+class IssuancePaused extends MailboxError {
+    constructor() { super('paused') }
 }
 
-class IssuanceQuotaExceeded extends Error {
-    constructor() { super('Лимит выдачи адресов исчерпан. Повторите позже.') }
+class IssuanceQuotaExceeded extends MailboxError {
+    constructor() { super('quota') }
 }
 
-class NoIssuableDomains extends Error {
+class NoIssuableDomains extends MailboxError {
     options?: MailboxDomainOption[]
     constructor(options?: MailboxDomainOption[]) {
-        super('Нет доступных доменов для выдачи адреса.')
+        super('noDomains')
         this.options = options
     }
 }
 
-class InvalidAddressChoice extends Error {
+class InvalidAddressChoice extends MailboxError {
     options?: MailboxDomainOption[]
-    constructor(message: string, options?: MailboxDomainOption[]) {
-        super(message)
+    private readonly serverMessage?: string
+    constructor(errors?: { domain?: string[], format?: string[] }, options?: MailboxDomainOption[]) {
+        super(errors?.domain?.[0] ? 'domain' : errors?.format?.[0] ? 'format' : 'choice')
+        this.serverMessage = errors?.domain?.[0] ?? errors?.format?.[0]
         this.options = options
     }
-}
-class ServiceUnavailable extends Error {}
 
-class MessageMissing extends Error {
-    constructor() { super('Письмо больше недоступно.') }
+    get message() {
+        return locale.value === 'ru' && this.serverMessage ? this.serverMessage : super.message
+    }
+}
+class ServiceUnavailable extends MailboxError {}
+
+class MessageMissing extends MailboxError {
+    constructor() { super('missing') }
 }
 
-class RateLimited extends Error {
+class RateLimited extends MailboxError {
     retryDelay: number | null
     code?: string
     constructor(retryAfter: string | null, code?: string) {
-        super('Слишком много запросов. Повторите позже.')
+        super('rateLimit')
         this.code = code
         const delay = retryAfter && /^\d+$/.test(retryAfter)
             ? Number(retryAfter) * 1000 : Date.parse(retryAfter ?? '') - Date.now()
         this.retryDelay = Number.isFinite(delay) && delay <= 2_147_483_647 ? Math.max(0, delay) : null
     }
 }
-class InboxReset extends Error {
-    constructor() { super('Список писем изменился. Обновите входящие.') }
+class InboxReset extends MailboxError {
+    constructor() { super('reset') }
 }
 
-class MailboxChanged extends Error {
-    constructor() { super('В другой вкладке уже выбран новый адрес.') }
+class MailboxChanged extends MailboxError {
+    constructor() { super('changed') }
 }
 
-class CandidatesExhausted extends Error {
-    constructor() { super('Не удалось подобрать свободное имя. Попробуйте ещё раз или выберите другой формат.') }
+class CandidatesExhausted extends MailboxError {
+    constructor() { super('exhausted') }
 }
 
 async function checkResponse(response: Response) {
@@ -73,10 +81,9 @@ async function checkResponse(response: Response) {
         case 409:
             throw body?.code === 'inbox_reset_required' ? new InboxReset() : new MailboxChanged()
         case 419:
-            throw new Error('Сессия изменилась. Перезагрузите страницу.')
+            throw new MailboxError('session')
         case 422:
-            throw new InvalidAddressChoice(body?.errors?.domain?.[0] ?? body?.errors?.format?.[0]
-                ?? 'Проверьте доступные домены и форматы.', body?.options)
+            throw new InvalidAddressChoice(body?.errors, body?.options)
         case 429:
             if (body?.code === 'guest_issuance_quota_exceeded') throw new IssuanceQuotaExceeded()
             throw new RateLimited(response.headers.get('Retry-After'), body?.code)
@@ -89,13 +96,20 @@ async function checkResponse(response: Response) {
             break
     }
 
-    const message = 'Сервис временно недоступен. Попробуйте ещё раз.'
-    throw response.status >= 500 ? new ServiceUnavailable(message) : new Error(message)
+    throw response.status >= 500 ? new ServiceUnavailable('service') : new MailboxError('service')
 }
 
-function describe(cause: unknown) {
-    return cause instanceof Error && !(cause instanceof TypeError || cause instanceof DOMException)
-        ? cause.message : 'Не удалось связаться с сервером. Проверьте соединение.'
+// Keep the cause so a visible warning can change language without a new request.
+function mailboxNotice() {
+    const notice = shallowRef<MailboxError | string>('')
+    return computed({
+        get: () => typeof notice.value === 'string' ? notice.value : notice.value.message,
+        set(cause: unknown) {
+            if (typeof cause === 'string' || cause instanceof MailboxError) notice.value = cause
+            else if (cause instanceof TypeError || cause instanceof DOMException) notice.value = new MailboxError('network')
+            else notice.value = new MailboxError('service')
+        },
+    })
 }
 
 type ReceiptPosition = Pick<MessageSummary, 'id' | 'received_at'>
@@ -117,24 +131,24 @@ export const useEmailStore = defineStore('email', () => {
     const inboxFolderRevision = ref<number>()
     const nextCursor = ref<string | null>(null)
     const loadingMore = ref(false)
-    const moreError = ref('')
+    const moreError = mailboxNotice()
     const earliestExpiry = computed(() => messages.value.reduce(
         (earliest, message) => Math.min(earliest, messageExpiry(message)), Infinity,
     ))
     const selectedId = ref<number | null>(null)
     const detail = ref<EmailMessage | null>(null)
-    const detailError = ref('')
+    const detailError = mailboxNotice()
     const detailFailure = ref<'missing' | 'rate-limited' | 'temporary' | null>(null)
     const checkedAt = ref<number | null>(null)
     const loading = ref(false)
     const rotating = ref(false)
-    const error = ref('')
-    const rotationError = ref('')
+    const error = mailboxNotice()
+    const rotationError = mailboxNotice()
     const issuancePaused = ref(false)
     const bootstrapFailure = ref<'recovering' | 'unavailable' | 'denied' | null>(null)
     const domainOptions = ref<MailboxDomainOption[]>([])
     const optionsLoading = ref(false)
-    const optionsError = ref('')
+    const optionsError = mailboxNotice()
     let optionsRequest = 0
     let optionsFreshUntil = 0
     let revision = 0
@@ -171,7 +185,7 @@ export const useEmailStore = defineStore('email', () => {
     function revoke(cause = new SocketError('access_revoked')) {
         resetSession()
         bootstrapFailure.value = 'denied'
-        error.value = cause.message
+        error.value = cause
     }
 
     function suspendAccess() {
@@ -227,7 +241,7 @@ export const useEmailStore = defineStore('email', () => {
             const { data }: { data: MailboxDomainOption[] } = await response.json()
             if (sequence === optionsRequest) cacheOptions(data)
         } catch (cause) {
-            if (sequence === optionsRequest) optionsError.value = describe(cause)
+            if (sequence === optionsRequest) optionsError.value = cause
         } finally {
             if (sequence === optionsRequest) optionsLoading.value = false
         }
@@ -294,7 +308,7 @@ export const useEmailStore = defineStore('email', () => {
                 }, cause.retryDelay)
                 return
             }
-            detailError.value = describe(cause)
+            detailError.value = cause
         } finally {
             clearTimeout(timer)
             if (controller === detailRequest) detailRequest = null
@@ -337,7 +351,7 @@ export const useEmailStore = defineStore('email', () => {
             if (cause instanceof InboxReset) {
                 inboxSnapshot = null
                 void refresh({ afterPending: true })
-            } else moreError.value = describe(cause)
+            } else moreError.value = cause
         } finally {
             if (mailbox.value?.id === box) loadingMore.value = false
         }
@@ -542,7 +556,7 @@ export const useEmailStore = defineStore('email', () => {
             error.value = ''
             return
         }
-        throw new Error('Адрес изменился. Проверьте почту ещё раз.')
+        throw new MailboxError('reload')
     }
 
     function checkSocket(socket: InboxSocket, reason: CheckReason, deliveryId?: number, folder?: number): Promise<boolean> {
@@ -608,7 +622,7 @@ export const useEmailStore = defineStore('email', () => {
                     return current() && inboxSnapshot !== null
                 }
                 if (cause instanceof SocketError && cause.code === 'access_revoked') revoke(cause)
-                else error.value = describe(cause)
+                else error.value = cause
                 throw cause
             }
         })().finally(() => {
@@ -642,7 +656,7 @@ export const useEmailStore = defineStore('email', () => {
             issuancePaused.value = cause instanceof IssuancePaused
             if (issuancePaused.value || cause instanceof IssuanceQuotaExceeded || cause instanceof NoIssuableDomains
                 || cause instanceof CandidatesExhausted) clear()
-            error.value = describe(cause)
+            error.value = cause
         }
         if (!rotating.value) finishRotation(version)
     }
@@ -701,14 +715,14 @@ export const useEmailStore = defineStore('email', () => {
                 if (cause instanceof CandidatesExhausted) return cause.message
                 if (cause instanceof IssuancePaused || cause instanceof IssuanceQuotaExceeded
                     || (cause instanceof RateLimited && cause.code === 'action_rate_limited')) {
-                    rotationError.value = cause.message
+                    rotationError.value = cause
                     return
                 }
             }
             clear()
             await loadCurrent(version)
             if (version === revision && mailbox.value && (mailbox.value.id === originalId || cause instanceof MailboxChanged)) {
-                rotationError.value = describe(cause)
+                rotationError.value = cause
             }
         } finally {
             finishRotation(version)

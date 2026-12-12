@@ -65,6 +65,7 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
         archiveSearch: { edit: (text: string) => void, submit: (delivery?: 'mailbox' | 'unassigned' | 'all') => void }
         invalidateOnSubmit: (event: SubmitEvent) => void
         refreshList: () => Promise<void>
+        domainsVisible: { value: boolean }
     }>(PanelPage, {}, createPinia(), router, ...plugins)
     t.after(() => {
         unmount()
@@ -79,6 +80,7 @@ async function openPanel(t: TestContext, path: string, ...plugins: Plugin[]) {
         await flush()
     }
     return { router, html, respond, requests, search: state.archiveSearch, dispatch: (event: Event) => events.dispatchEvent(event),
+        domainsVisible: state.domainsVisible,
         submitForm: () => state.invalidateOnSubmit({ target: { method: 'post' } } as unknown as SubmitEvent), refreshList: state.refreshList }
 }
 
@@ -973,6 +975,8 @@ test('rechecking a historical journal page removes it when the same account has 
 test('focus during a page load checks the account before showing the pending credentials', async t => {
     const panel = await openPanel(t, '/admin/archive')
     await panel.respond('/admin/archive', archive(admin))
+    assert.equal(panel.domainsVisible.value, false)
+    panel.domainsVisible.value = true
     await panel.router.push(ticket)
     panel.dispatch(new Event('focus'))
     await panel.respond(ticket, issued)
@@ -983,8 +987,9 @@ test('focus during a page load checks the account before showing the pending cre
     await panel.respond('/admin', archive(owner))
     const html = await panel.html()
     assert.match(html, /<h1>Моя почта<\/h1>/u)
-    assert.ok(html.includes(owner.email))
-    assert.ok(!html.includes(admin.email))
+    assert.equal(panel.domainsVisible.value, false)
+    assert.match(html, /owner@<span[^>]*aria-hidden="true"[^>]*>example\.test<\/span>/)
+    assert.doesNotMatch(html, /admin@/)
     assert.ok(!html.includes(credentials.password))
 })
 

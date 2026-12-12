@@ -12,6 +12,8 @@ The service is live at **[mailmm.my](https://mailmm.my/)**.
 - 📩 Receive and view emails in real time and download attachments
 - 🔄 Switch to a new address when you no longer need the old inbox
 - 🎨 Responsive inbox built with Vue 3
+- 🌐 Switch between Russian and English on the public inbox, About and Help pages
+- 👁️ Reveal the mailbox domain when needed or copy the complete address while it stays blurred
 - 🔑 Create permanent mailboxes and manage domains from the admin panel
 - 📨 Forward an archived message or automatically redirect new mail from a permanent mailbox
 - 🐳 Dockerized deployment on Ubuntu
@@ -81,10 +83,14 @@ Open the [local inbox](http://localhost:8080/). To test mail delivery, send a me
 - [x] Dockerized deployment
 - [x] Custom domain support
 - [x] Email forwarding
-- [ ] Route web traffic through Cloudflare to protect the origin server's IP address
-- [ ] Add multilingual support for the interface
-- [ ] Blur domain names in the interface to reduce accidental exposure
-- [ ] Explore further automation for custom domain setup (implementation undecided)
+- [x] Route web traffic through Cloudflare and restrict direct access to the web application
+- [ ] Prevent public DNS records from revealing the web origin's IP address
+- [x] Support Russian and English in the public interface
+- [ ] Extend language selection to the account and admin panels
+- [x] Blur the mailbox domain and hide domain choices until explicitly revealed
+- [x] Mask mailbox domains in the account and admin panels
+- [x] Generate a test address for a saved domain and look up its messages in the archive
+- [x] Check MX records for a saved domain from the admin panel
 
 ## License
 

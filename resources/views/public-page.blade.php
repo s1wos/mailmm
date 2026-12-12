@@ -1,11 +1,11 @@
-<a class="skip" href="#main">К содержимому</a>
+<a class="skip" href="#main">{{ $ui['skip'] }}</a>
 <div @class(['workspace-shell', 'mail-workspace' => $page['path'] === '/'])>
     <header class="site-header">
-        <a class="brand" href="/" aria-label="mailmm — на главную">mailmm</a>
-        <nav class="public-page-nav" aria-label="Основная навигация">
-            <a class="text-btn" href="/">Почта</a>
-            <a class="text-btn" href="/about">О сервисе</a>
-            <a class="text-btn" href="/help">Помощь</a>
+        <a class="brand" href="/" aria-label="{{ $ui['home'] }}">mailmm</a>
+        <nav class="public-page-nav" aria-label="{{ $ui['navigation'] }}">
+            <a class="text-btn" href="/">{{ $ui['mail'] }}</a>
+            <a class="text-btn" href="/about">{{ $ui['about'] }}</a>
+            <a class="text-btn" href="/help">{{ $ui['help'] }}</a>
         </nav>
     </header>
     <main id="main" class="workspace-main" tabindex="-1">
@@ -25,8 +25,8 @@
                 @endforeach
             </div>
             <div class="support">
-                <h2>Остались вопросы?</h2>
-                <a class="btn neutral-btn" href="https://t.me/skorleep" target="_blank" rel="noopener noreferrer">Написать в Telegram</a>
+                <h2>{{ $ui['support'] }}</h2>
+                <a class="btn neutral-btn" href="https://t.me/skorleep" target="_blank" rel="noopener noreferrer">{{ $ui['contact'] }}</a>
             </div>
         @elseif ($page['path'] === '/about')
             <div class="about-grid">
@@ -35,13 +35,13 @@
                         <h2>{{ $section['heading'] }}</h2>
                         <p>{{ $section['text'] }}</p>
                         @if ($loop->first)
-                            <a class="text-btn" href="/">Открыть почту</a>
+                            <a class="text-btn" href="/">{{ $ui['openMail'] }}</a>
                         @endif
                     </section>
                 @endforeach
             </div>
         @else
-            <noscript>Включите JavaScript, чтобы получить адрес и открыть входящие письма.</noscript>
+            <noscript>{{ $ui['noscript'] }}</noscript>
         @endif
     </main>
 </div>

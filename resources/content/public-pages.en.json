@@ -1,0 +1,59 @@
+{
+    "home": {
+        "path": "/",
+        "title": "Temporary email for 24 hours without signing up · mailmm",
+        "description": "Get a temporary email address for 24 hours without signing up. Read messages and download attachments in the same browser.",
+        "heading": "Temporary email for 24 hours",
+        "intro": "Your address is ready when you open this page. Copy it and use it wherever you expect to receive email. Select a message in your inbox to read it."
+    },
+    "about": {
+        "path": "/about",
+        "title": "How temporary email works · mailmm",
+        "description": "Find out how long your mailmm address lasts, how to return to your inbox and how long we store messages and attachments.",
+        "heading": "About mailmm",
+        "intro": "How to access your inbox and how long we keep your messages.",
+        "sections": [
+            {
+                "heading": "Temporary address",
+                "text": "You get an address when you first open your inbox. It works for 24 hours in the same browser. Changing your address immediately ends access to your previous messages."
+            },
+            {
+                "heading": "Permanent mailbox",
+                "text": "An administrator can give you an address that never expires. You can read messages on different devices."
+            },
+            {
+                "heading": "Message storage",
+                "text": "We keep messages and attachments in permanent mailboxes indefinitely. We store mail sent to temporary mailboxes for 365 days after delivery. You lose access to a temporary mailbox when its address expires."
+            }
+        ]
+    },
+    "help": {
+        "path": "/help",
+        "title": "Temporary email help · mailmm",
+        "description": "Learn how to receive email, check your inbox, open attachments and change your temporary mailmm address.",
+        "heading": "Help",
+        "intro": "Answers to common questions about delivery, access and changing your address.",
+        "sections": [
+            {
+                "heading": "How do I receive an email?",
+                "text": "Open your inbox, copy your address and give it to the sender. Your inbox updates automatically. Select a subject to read the message and download attachments."
+            },
+            {
+                "heading": "Why is part of my address blurred?",
+                "text": "The domain after the @ is blurred so people nearby don’t see it by accident. Use the eye button to show or hide it. Copy always includes the full address. The Change address dialog has its own eye button for showing domain names."
+            },
+            {
+                "heading": "What if an email hasn't arrived?",
+                "text": "Check that the sender used the address at the top of the page. When automatic updates are on, select “Check mail” to refresh the list. If your connection drops, the page will reconnect and show any messages you missed."
+            },
+            {
+                "heading": "Can I return to my inbox later?",
+                "text": "Open the site in the same browser and profile within 24 hours of creating the mailbox. You need the session cookies to access your inbox. Closing a private window may end access."
+            },
+            {
+                "heading": "What happens when I change my address?",
+                "text": "Select “Change address” to pick a domain or let mailmm choose one. Your name can be random letters and numbers or two English words separated by a dot, such as mint.fox. Once you confirm, you get a new address and lose access to your previous mailbox and its messages."
+            }
+        ]
+    }
+}

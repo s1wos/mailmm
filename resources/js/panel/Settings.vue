@@ -2,6 +2,7 @@
 import { reactive } from 'vue'
 import DomainDelivery from './DomainDelivery.vue'
 import PanelHeading from './PanelHeading.vue'
+import PanelAddress from './PanelAddress.vue'
 import PanelIcon from './PanelIcon.vue'
 import PanelPasswordForm from './PanelPasswordForm.vue'
 import type { SettingsPage } from './types'
@@ -100,7 +101,7 @@ async function save(event: SubmitEvent, method: 'POST' | 'PATCH', previousPolicy
         </section>
         <section class="card form-card">
             <h2 class="icon-heading"><PanelIcon name="shield-check" /> Пароль администратора</h2>
-            <p class="description">{{ page.user.email }}</p>
+            <p class="description"><PanelAddress :address="page.user.email" /></p>
             <PanelPasswordForm action="/admin/settings/password" :form="panelForm" />
         </section>
     </div>

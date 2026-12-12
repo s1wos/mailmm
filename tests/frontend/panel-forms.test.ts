@@ -168,6 +168,9 @@ test('the mailbox screen shows issued credentials only in the supplied page and 
     }
     const issued = await renderToString(createSSRApp(Mailboxes, { page: { ...page, credentials } }).use(router))
     assert.match(issued, /Пароль показывается один раз/)
+    assert.match(issued, /<code[^>]*><span[^>]*>owner@<span[^>]*aria-hidden="true"[^>]*>example\.test<\/span><\/span><\/code>/)
+    assert.match(issued, /<option value="short.test"[^>]*>Домен 1<\/option>/)
+    assert.match(issued, /<option value="words.test"[^>]*>Домен 2<\/option>/)
     assert.ok(issued.includes(credentials.password))
     assert.ok(issued.includes('name="request_id" value="' + page.request_id + '"'))
     assert.match(issued, /href="\/admin\/mailboxes\?page=2"/)

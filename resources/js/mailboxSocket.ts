@@ -1,4 +1,5 @@
 import type { MessagePage } from './model/types'
+import { MailboxError } from './i18n/mailboxErrors.ts'
 
 export type CheckReason = 'manual' | 'auto' | 'folder'
 export interface SocketReply {
@@ -19,20 +20,12 @@ export interface InboxSocket {
     page(continuation: string): Promise<SocketReply>
 }
 
-const messages: Record<string, string> = {
-    access_revoked: 'Сессия завершена. Войдите снова для доступа к своему ящику.',
-    rate_limited: 'Почту недавно проверяли. Повторите чуть позже.',
-    timeout: 'Сервер не подтвердил проверку почты. Повторите позже.',
-    unavailable: 'Не удалось проверить почту. Восстанавливаем соединение.',
-    busy: 'Сервис занят. Повторите чуть позже.',
-    invalid_request: 'Сервер не смог обработать проверку почты.',
-}
-
-export class SocketError extends Error {
+export class SocketError extends MailboxError {
     code: string
     retryAfter: number
     constructor(code: string, retryAfter = 0) {
-        super(messages[code] ?? messages.unavailable)
+        super(code === 'access_revoked' || code === 'rate_limited' || code === 'timeout'
+            || code === 'busy' || code === 'invalid_request' ? code : 'unavailable')
         this.code = code
         this.retryAfter = retryAfter
     }

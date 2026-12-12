@@ -1,5 +1,7 @@
+import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
-import publicPages from '../../content/public-pages.json'
+import { pages } from '../i18n/pages'
+import { locale, setPanelLocale } from '../locale'
 import AppLayout from '../layout/AppLayout.vue'
 import Home from '../pages/Home.vue'
 import Help from '../pages/Help.vue'
@@ -10,7 +12,7 @@ import { resetScrollRestoration, scrollBehavior } from './scroll'
 
 declare module 'vue-router' {
     interface RouteMeta {
-        publicPage?: Pick<typeof publicPages.home, 'path' | 'title' | 'description'>
+        publicPage?: keyof typeof pages.value
     }
 }
 
@@ -20,9 +22,9 @@ export const router = createRouter({
         path: '/',
         component: AppLayout,
         children: [
-            { path: publicPages.home.path, component: Home, meta: { publicPage: publicPages.home } },
-            { path: publicPages.help.path, component: Help, meta: { publicPage: publicPages.help } },
-            { path: publicPages.about.path, component: About, meta: { publicPage: publicPages.about } },
+            { path: pages.value.home.path, component: Home, meta: { publicPage: 'home' } },
+            { path: pages.value.help.path, component: Help, meta: { publicPage: 'help' } },
+            { path: pages.value.about.path, component: About, meta: { publicPage: 'about' } },
         ],
     }, ...panelRoutes],
     scrollBehavior,
@@ -32,6 +34,7 @@ router.beforeEach(resetScrollRestoration)
 router.afterEach((to, from, failure) => {
     if (failure) return
     const inPanel = Boolean(to.meta.panel)
+    setPanelLocale(inPanel)
     document.getElementById('public-css')?.setAttribute('media', inPanel ? 'not all' : 'all')
     const panelCss = document.querySelector<HTMLLinkElement>('#panel-css')
     if (panelCss) {
@@ -42,7 +45,12 @@ router.afterEach((to, from, failure) => {
     }
     document.querySelector('meta[name="robots"]')?.setAttribute('content', inPanel ? 'noindex' : 'index,follow')
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', inPanel ? '#e9ebfa' : '#e5e6f5')
-    const page = to.meta.publicPage
+    if (!to.meta.publicPage && (!inPanel || !from.meta.panel)) document.title = (to.meta.title ?? 'Панель') + ' · mailmm'
+})
+
+watch([router.currentRoute, locale], ([route, language]) => {
+    document.documentElement.lang = language
+    const page = route.meta.publicPage && pages.value[route.meta.publicPage]
     const description = document.head.querySelector<HTMLMetaElement>('meta[name="description"]')
     const canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]')
     if (page) {
@@ -56,6 +64,5 @@ router.afterEach((to, from, failure) => {
     } else {
         description?.remove()
         canonical?.remove()
-        if (!inPanel || !from.meta.panel) document.title = (to.meta.title ?? 'Панель') + ' · mailmm'
     }
 })

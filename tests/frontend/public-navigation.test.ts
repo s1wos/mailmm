@@ -8,12 +8,59 @@ import {
     finishScrollRestoration, readInboxAnchor, readerMatchesList, resetScrollRestoration, resolveInboxRow, scrollBehavior,
 } from '../../resources/js/router/scroll.ts'
 import { useEmailStore } from '../../resources/js/stores/emailStore.ts'
-import { loadComponent } from './vueFixture.ts'
+import { loadComponent, loadModule } from './vueFixture.ts'
+
+test('a language preference applies to public navigation and help, survives the panel and needs no cookies to render', async t => {
+    const layout = await loadComponent('/resources/js/layout/AppLayout.vue')
+    const help = await loadComponent('/resources/js/pages/Help.vue')
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+        { path: '/help', component: help }, { path: '/', component: {} }, { path: '/about', component: {} },
+    ] })
+    await router.push('/help')
+    const render = () => renderToString(createSSRApp(layout).use(createPinia()).use(router))
+    assert.match(await render(), /lang="en"/)
+    const { locale, setLocale, setPanelLocale } = await loadModule('/resources/js/locale.ts')
+    t.after(() => { setPanelLocale(false); setLocale('ru') })
+    setLocale('en')
+    const html = await render()
+    assert.match(html, /How do I receive an email\?/)
+    assert.match(html, /About/)
+    assert.doesNotMatch(html, /Помощь|О сервисе|Как получить письмо/u)
+    setPanelLocale(true)
+    assert.equal(locale.value, 'ru')
+    setPanelLocale(false)
+    assert.equal(locale.value, 'en')
+    setLocale('ru')
+    assert.match(await render(), /Как получить письмо\?/u)
+})
 
 const anchor = {
     mailboxId: 12, messageId: 35, rowTop: -6.5,
     documentTop: 1200, listTop: 0, neighbors: [36, 34, 37, 33],
 }
+
+test('switching the public inbox language keeps the open message and its original content', async t => {
+    t.mock.getter(globalThis, 'navigator', () => ({ onLine: true }) as Navigator)
+    const home = await loadComponent('/resources/js/pages/Home.vue')
+    const { setLocale } = await loadModule('/resources/js/locale.ts')
+    t.after(() => setLocale('ru'))
+    const pinia = createPinia()
+    const store = useEmailStore(pinia)
+    const letter = { id: 42, from: 'Sender', subject: 'Чек', received_at: '2026-11-23T00:00:00Z', expires_at: '2099-01-02T00:00:00Z' }
+    store.mailbox = { id: 1, email: 'box@example.test', expires_at: '2099-01-02T00:00:00Z' }
+    store.messages = [{ ...letter, has_attachments: false }]
+    store.selectedId = letter.id
+    store.detail = { ...letter, body_text: 'Ваш заказ', attachments: [] }
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: home }] })
+    await router.push('/')
+    const render = () => renderToString(createSSRApp(home).use(pinia).use(router))
+    assert.match(await render(), /Входящие/)
+    setLocale('en')
+    const html = await render()
+    for (const text of ['Inbox', 'Check mail', 'Connecting', 'Чек', 'Ваш заказ']) assert.ok(html.includes(text), text)
+    assert.doesNotMatch(html, /Входящие|Подключаемся|Проверить почту/)
+    assert.equal(store.selectedId, letter.id)
+})
 
 test('a reader restores a complete inbox anchor from its own adjacent list entry', () => {
     const list = { current: '/', position: 4, forward: '/#reader', inboxAnchor: anchor }

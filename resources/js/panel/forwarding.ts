@@ -1,14 +1,23 @@
 import type { ForwardAvailability } from '../model/types'
 
 const manualBlockMessages = {
-    mode_disabled: 'Ручная пересылка выключена.',
-    ingress_unavailable: 'Недостаточно данных для проверки входящего письма.',
-    untrusted_authentication_results: 'Не удалось подтвердить сведения о подлинности письма.',
-    blocked_by_filter: 'Почтовый фильтр заблокировал пересылку письма.',
-} satisfies Record<NonNullable<ForwardAvailability['reason']>, string>
+    ru: {
+        mode_disabled: 'Ручная пересылка выключена.',
+        ingress_unavailable: 'Недостаточно данных для проверки входящего письма.',
+        untrusted_authentication_results: 'Не удалось подтвердить сведения о подлинности письма.',
+        blocked_by_filter: 'Почтовый фильтр заблокировал пересылку письма.',
+    },
+    en: {
+        mode_disabled: 'Manual forwarding is disabled.',
+        ingress_unavailable: 'There is not enough information to check the incoming message.',
+        untrusted_authentication_results: 'The message’s authentication results could not be verified.',
+        blocked_by_filter: 'The mail filter blocked forwarding for this message.',
+    },
+} satisfies Record<'ru' | 'en', Record<NonNullable<ForwardAvailability['reason']>, string>>
 
-export function manualForwardBlockMessage(code?: string | null): string | undefined {
-    if (code && Object.hasOwn(manualBlockMessages, code)) return manualBlockMessages[code as keyof typeof manualBlockMessages]
+export function manualForwardBlockMessage(code?: string | null, locale: keyof typeof manualBlockMessages = 'ru'): string | undefined {
+    const messages = manualBlockMessages[locale]
+    if (code && Object.hasOwn(messages, code)) return messages[code as keyof typeof messages]
 }
 
 export function describeForwardError(code: string) {

@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import type { ForwardAvailability } from '../model/types'
+import { panelDomainsKey } from './domainVisibility'
 import { describeForwardError, manualForwardBlockMessage, newForwardId, readPendingForward, savePendingForward } from './forwarding'
 import { formatTimestamp } from './format'
 import { PanelHttpError, panelRequestWithTimeout } from './http'
+import PanelAddress from './PanelAddress.vue'
 import type { MailForward } from './types'
 
 const props = defineProps<{
     userId: number, messageId: number, availability: ForwardAvailability, initialForwards: MailForward[], readStartedAt: number,
 }>()
 const route = useRoute()
+const hasDomainToggle = inject(panelDomainsKey, null) !== null
 const path = '/admin/messages/' + props.messageId + '/forwards'
 const labels: Record<MailForward['status'], string> = {
     queued: 'В очереди', preparing: 'Подготовка письма', submitting: 'Идёт передача',
@@ -218,7 +221,11 @@ onBeforeUnmount(() => {
             <ul v-if="forwards.length" class="forward-history" aria-label="Последние пересылки">
                 <li v-for="item in forwards" :key="item.id">
                     <strong>{{ labels[item.status] }}</strong>
-                    <span>{{ item.mode === 'auto' ? 'Автопересылка' : 'Ручная пересылка' }} · {{ item.destination }}</span>
+                    <span>
+                        {{ item.mode === 'auto' ? 'Автопересылка' : 'Ручная пересылка' }} ·
+                        <PanelAddress v-if="hasDomainToggle" :address="item.destination" />
+                        <template v-else>{{ item.destination }}</template>
+                    </span>
                     <time :datetime="item.created_at">{{ formatTimestamp(item.created_at) }} UTC</time>
                     <span v-if="item.error_code">{{ describeForwardError(item.error_code) }}</span>
                     <span v-if="item.status === 'unknown'">Письмо могло дойти. Уточните у получателя перед повторной отправкой.</span>

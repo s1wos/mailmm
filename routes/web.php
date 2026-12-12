@@ -3,6 +3,7 @@
 use App\Http\Controllers\ForwardingController;
 use App\Http\Controllers\PanelController;
 use App\Http\Controllers\PanelDomainController;
+use App\Http\Controllers\PanelDomainMxController;
 use App\Http\Controllers\PanelErrorLogController;
 use App\Http\Controllers\PanelLoginController;
 use App\Http\Controllers\PanelSettingsController;
@@ -13,8 +14,8 @@ use App\Http\Middleware\ThrottleOrdinaryUser;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Route;
 
-foreach (config('public_pages') as $key => $page) {
-    Route::view($page['path'], 'app', ['pageKey' => $key]);
+foreach (config('public_pages.ru') as $key => $page) {
+    Route::view($page['path'], 'app', ['pageKey' => $key])->middleware('cache.headers:private;no_store');
 }
 
 Route::get('/robots.txt', static function () {
@@ -70,6 +71,8 @@ Route::prefix('admin')->group(function () {
                 ->whereNumber('mailbox')->name('panel.mailboxes.password');
             Route::get('/settings', [PanelSettingsController::class, 'show'])->name('panel.settings');
             Route::post('/settings/domains', [PanelDomainController::class, 'store'])->name('panel.domains.store');
+            Route::post('/settings/domains/{domain}/mx', PanelDomainMxController::class)
+                ->whereNumber('domain')->middleware('throttle:6,1,domain-mx:')->name('panel.domains.mx');
             Route::patch('/settings/domains/{domain}', [PanelDomainController::class, 'update'])
                 ->whereNumber('domain')->name('panel.domains.update');
             Route::post('/settings/domains/{domain}/checks', [PanelDomainController::class, 'check'])

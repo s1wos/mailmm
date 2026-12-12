@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { RouterLink, useRouter } from 'vue-router'
 import PanelIcon from './PanelIcon.vue'
+import PanelAddress from './PanelAddress.vue'
 import MessageForwarding from './MessageForwarding.vue'
 import MessageFolderAction from '../components/MessageFolderAction.vue'
 import { formatSender, formatTimestamp } from './format'
@@ -30,7 +31,7 @@ function returnToList(event: MouseEvent) {
         <h1 class="icon-heading"><PanelIcon name="mail" /> {{ page.letter.subject || 'Без темы' }}</h1>
         <dl class="detail-list">
             <div><dt>Отправитель</dt><dd>{{ formatSender(page.letter) || 'Не указан' }}</dd></div>
-            <div><dt>Получатель</dt><dd>{{ page.letter.recipient }}</dd></div>
+            <div><dt>Получатель</dt><dd><PanelAddress :address="page.letter.recipient" /></dd></div>
             <div>
                 <dt>Получено</dt>
                 <dd><time :datetime="page.letter.received_at">{{ formatTimestamp(page.letter.received_at) }} UTC</time></dd>

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
 import PanelIcon from './PanelIcon.vue'
+import PanelAddress from './PanelAddress.vue'
+import { usePanelDomains } from './domainVisibility'
 import { formatSender, formatTimestamp } from './format'
 import type { PanelLetterSummary } from './types'
 
@@ -14,6 +16,7 @@ defineProps<{
     emptyHint: string
 }>()
 defineSlots<{ action?(props: { letter: PanelLetterSummary }): unknown }>()
+const domainsVisible = usePanelDomains()
 </script>
 
 <template>
@@ -36,7 +39,8 @@ defineSlots<{ action?(props: { letter: PanelLetterSummary }): unknown }>()
                         <strong>{{ letter.subject || 'Без темы' }}</strong>
                         <small>{{ formatSender(letter) || 'Отправитель не указан' }}</small>
                     </span>
-                    <span v-if="isAdmin" class="recipient-cell" :title="letter.recipient">{{ letter.recipient }}</span>
+                    <PanelAddress v-if="isAdmin" class="recipient-cell" :address="letter.recipient"
+                        :title="domainsVisible ? letter.recipient : undefined" />
                     <time :datetime="letter.received_at">{{ formatTimestamp(letter.received_at) }}</time>
                 </RouterLink>
                 <slot name="action" :letter="letter" />

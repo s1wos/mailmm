@@ -4,12 +4,13 @@ use App\Services\SitePresence;
 use Illuminate\Foundation\Vite;
 
 $panel = request()->is('admin', 'admin/*');
-$page = isset($pageKey) ? config('public_pages.'.$pageKey) : null;
+$publicLocale = (request()->cookies->all()['mailmm_locale'] ?? null) === 'en' ? 'en' : 'ru';
+$page = isset($pageKey) ? config("public_pages.$publicLocale.$pageKey") : null;
 $siteUrl = rtrim(config('app.url'), '/');
 $vite = app(Vite::class);
 ?>
 <!doctype html>
-<html lang="ru" data-site-url="<?= e($siteUrl) ?>">
+<html lang="<?= $panel ? 'ru' : $publicLocale ?>" data-public-locale="<?= $publicLocale ?>" data-site-url="<?= e($siteUrl) ?>">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -32,7 +33,7 @@ $vite = app(Vite::class);
 </head>
 <body>
     <div id="app"><?php if ($page) {
-        echo view('public-page', ['page' => $page])->render();
+        echo view('public-page', ['page' => $page, 'ui' => config("public_pages.ui.$publicLocale")])->render();
     } ?></div>
     <?php if ($panel): ?><noscript>Включите JavaScript, чтобы открыть панель.</noscript><?php endif ?>
 </body>

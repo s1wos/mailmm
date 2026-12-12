@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { finishScrollRestoration } from '../router/scroll'
 import { useEmailStore } from '../stores/emailStore'
@@ -16,6 +16,7 @@ import Settings from './Settings.vue'
 import TemporaryMailboxes from './TemporaryMailboxes.vue'
 import PanelIcon from './PanelIcon.vue'
 import PanelNav from './PanelNav.vue'
+import { panelDomainsKey } from './domainVisibility'
 import { PanelHttpError, panelRequest, setPanelUser } from './http'
 import { clearForwardDrafts } from './forwarding'
 import { useArchiveSearch } from './useArchiveSearch'
@@ -36,6 +37,8 @@ watch(page, data => {
         ? data.mailbox_id : undefined
 }, { flush: 'sync' })
 const user = shallowRef<PanelUser | null>(null)
+const domainsVisible = ref(false)
+provide(panelDomainsKey, domainsVisible)
 const tabCache = new Map<string, { data: PanelPageData, fetchedAt: number }>()
 const tabFreshnessMs = 60_000
 const restoredTab = ref(false)
@@ -114,6 +117,7 @@ function sameAccount(a: PanelUser | null, b: PanelUser | null) {
 }
 
 function resetAccount() {
+    domainsVisible.value = false
     archiveSearch.restore()
     checkAfterLoad = false
     clearTimeout(expiryTimer)
@@ -676,7 +680,8 @@ onBeforeUnmount(() => {
             <Errors v-else-if="page?.screen === 'errors'" :page="page" :refresh-failed="errorRefreshFailed" />
             <Archive v-else-if="page?.screen === 'archive'" :page="page" :refresh="listRefresh" :refresh-folder="refreshFolder"
                 :delivery="archiveSearch.delivery" :short-search="archiveSearch.short"
-                :search-value="archiveSearch.value" :search-status="archiveSearchStatus" @search-input="archiveSearch.edit" @search="archiveSearch.submit"
+                :search-value="archiveSearch.value" :search-recipient="archiveSearch.recipient" :search-status="archiveSearchStatus"
+                @search-input="archiveSearch.edit" @search="archiveSearch.submit"
                 @retry="refreshList" @rule-updated="page = { ...page, forwarding: $event }" />
             <Message v-else-if="page?.screen === 'message'" :page="page" :refresh-folder="refreshFolder" :read-started-at="messageReadStartedAt" />
             <Mailboxes v-else-if="page?.screen === 'mailboxes'" :key="mailboxFormKey" :page="page" :awaiting-page="changingQuery" @navigate="openReceipt"

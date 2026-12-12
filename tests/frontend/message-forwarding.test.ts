@@ -2,21 +2,52 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { shallowReactive, type Ref } from 'vue'
+import { ref, shallowReactive, type Plugin, type Ref } from 'vue'
 import type { ForwardAvailability } from '../../resources/js/model/types.ts'
-import { loadComponent, mountSsrComponent } from './vueFixture.ts'
+import { loadComponent, loadModule, mountSsrComponent } from './vueFixture.ts'
 
 const page = { userId: 17, messageId: 42, readStartedAt: 0, initialForwards: [], availability: { available: true, reason: null, content: 'original' } }
 const operation = { id: 'f1', mode: 'manual', status: 'queued', destination: 'reader@example.test',
     request_id: 'first', error_code: null, created_at: '2026-11-24T12:00:00Z', updated_at: '2026-11-24T12:00:00Z' }
 
-async function mount<T extends object>(pageProps: T) {
+async function mount<T extends object>(pageProps: T, ...plugins: Plugin[]) {
     const component = await loadComponent('/resources/js/panel/MessageForwarding.vue')
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin/messages/:id', component }] })
     await router.push('/admin/messages/42')
     const props = shallowReactive({ ...pageProps })
-    return { props, router, ...mountSsrComponent<{ to: Ref<string>, open: () => Promise<void>, send: () => Promise<void> }>(component, props, router) }
+    return { props, router, ...mountSsrComponent<{ to: Ref<string>, open: () => Promise<void>, send: () => Promise<void> }>(component, props, router, ...plugins) }
 }
+
+test('the forwarding rule status follows the panel domain toggle and reset', async t => {
+    const { panelDomainsKey } = await loadModule('/resources/js/panel/domainVisibility.ts')
+    const visible = ref(false)
+    const component = await loadComponent('/resources/js/panel/ForwardingRuleForm.vue')
+    const rule = { status: 'active', version: 1, sending_enabled: true, destination: operation.destination }
+    const view = mountSsrComponent(component, { rule, serverTime: '' }, app => { app.provide(panelDomainsKey, visible) })
+    t.after(view.unmount)
+    assert.match(await view.html(), /reader@<span class="masked-domain" aria-hidden="true"[^>]*>example\.test/)
+    visible.value = true
+    assert.match(await view.html(), /reader@example\.test/)
+    visible.value = false
+    assert.doesNotMatch(await view.html(), /reader@example\.test/)
+})
+
+test('the panel masks forwarding history while keeping the exact draft recipient readable', async t => {
+    const { panelDomainsKey } = await loadModule('/resources/js/panel/domainVisibility.ts')
+    const visible = ref(false)
+    const card = await mount({ ...page, initialForwards: [{ ...operation, status: 'accepted' }] },
+        app => { app.provide(panelDomainsKey, visible) })
+    t.after(card.unmount)
+    assert.match(await card.html(), /reader@<span class="masked-domain" aria-hidden="true"[^>]*>example\.test/)
+    visible.value = true
+    assert.match(await card.html(), /reader@example\.test/)
+    visible.value = false
+    await card.state.open()
+    card.state.to.value = 'other@example.test'
+    const html = await card.html()
+    assert.doesNotMatch(html, /reader@example\.test/)
+    assert.match(html, /<input\b[^>]*value="other@example\.test"/)
+})
 
 test('an open card enables forwarding when a fresh read lifts the pause', async t => {
     const card = await mount({ ...page, availability: { ...page.availability, available: false, reason: 'mode_disabled' as string | null } })
@@ -66,6 +97,7 @@ test('an open card shows a later bounce when its message is refreshed', async t 
     const card = await mount({ ...page, initialForwards: [accepted] })
     t.after(card.unmount)
     assert.match(await card.html(), /Передано почтовому серверу/)
+    assert.match(await card.html(), /reader@example\.test/)
 
     card.props.initialForwards = [{ ...accepted, status: 'bounced', error_code: 'permanent_bounce', updated_at: '2026-11-24T13:00:00Z' }]
     await flush()

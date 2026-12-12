@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import MailboxCredentials from './MailboxCredentials.vue'
+import PanelAddress from './PanelAddress.vue'
+import { usePanelDomains } from './domainVisibility'
 import PanelHeading from './PanelHeading.vue'
 import PanelIcon from './PanelIcon.vue'
 import PanelPagination from './PanelPagination.vue'
@@ -14,6 +16,7 @@ const emit = defineEmits<{ navigate: [path: string], credentialsIssued: [credent
 const createPath = '/admin/mailboxes'
 const options = ref(props.page.domains)
 const domain = ref(options.value[0]?.domain ?? '')
+const domainsVisible = usePanelDomains()
 const { state, submit, messageFor } = usePanelForm(() => props.page.user.is_admin, error => {
     if (error.domains) options.value = error.domains
 })
@@ -68,7 +71,7 @@ async function issue(event: SubmitEvent, resetMailboxId?: number) {
                 <li v-for="box in page.mailboxes.data" :key="box.id">
                     <div class="box-address">
                         <span class="tile-icon lilac"><PanelIcon name="inbox" /></span>
-                        <RouterLink :to="{ path: '/admin/archive', query: { recipient: box.email } }">{{ box.email }}</RouterLink>
+                        <RouterLink :to="{ path: '/admin/archive', query: { recipient: box.email } }"><PanelAddress :address="box.email" /></RouterLink>
                     </div>
                     <details class="key-options">
                         <summary><PanelIcon name="key-round" />Новый пароль</summary>
@@ -95,11 +98,18 @@ async function issue(event: SubmitEvent, resetMailboxId?: number) {
                 <template v-if="options.length">
                     <input type="hidden" name="request_id" :value="page.request_id">
                     <div>
-                        <label for="mailbox-domain">Домен</label>
+                        <div class="domain-label">
+                            <label for="mailbox-domain">Домен</label>
+                            <button type="button" class="text-action" aria-controls="mailbox-domain" @click="domainsVisible = !domainsVisible">
+                                {{ domainsVisible ? 'Скрыть названия' : 'Показать названия' }}
+                            </button>
+                        </div>
                         <select id="mailbox-domain" v-model="domain" name="domain" required
                             :aria-invalid="state.fields.domain ? true : undefined" :aria-describedby="state.fields.domain ? 'domain-error' : undefined">
                             <option v-if="!domain" disabled value="">Выберите домен</option>
-                            <option v-for="option in options" :key="option.domain" :value="option.domain">{{ option.domain }}</option>
+                            <option v-for="(option, index) in options" :key="option.domain" :value="option.domain">
+                                {{ domainsVisible ? option.domain : 'Домен ' + (index + 1) }}
+                            </option>
                         </select>
                         <p v-if="state.fields.domain" id="domain-error" class="error" role="alert">{{ state.fields.domain[0] }}</p>
                     </div>
@@ -132,6 +142,8 @@ async function issue(event: SubmitEvent, resetMailboxId?: number) {
 </template>
 
 <style scoped>
+.domain-label { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .25rem; }
+.domain-label button { padding: 0; background: transparent; }
 .create-submit { order: 1; }
 .after-submit { order: 2; }
 </style>

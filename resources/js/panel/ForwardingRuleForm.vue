@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { describeForwardError } from './forwarding'
 import { formatTimestamp } from './format'
+import PanelAddress from './PanelAddress.vue'
 import type { ForwardingRule } from './types'
 import { usePanelForm } from './usePanelForm'
 
@@ -74,7 +75,7 @@ async function save(event: SubmitEvent, method: string) {
         <div role="status">
             <p class="rule-status">
                 <strong>{{ statusLabel }}</strong>
-                <span v-if="rule.destination"> · {{ rule.destination }}</span>
+                <span v-if="rule.destination"> · <PanelAddress :address="rule.destination" /></span>
             </p>
             <p v-if="!rule.sending_enabled" class="hint">
                 <template v-if="rule.status === 'disabled'">Можно заранее сохранить адрес. Когда отправка станет доступна, запросите код подтверждения.</template>

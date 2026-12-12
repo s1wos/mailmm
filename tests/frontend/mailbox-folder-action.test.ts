@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { reactive } from 'vue'
-import { loadComponent, mountSsrComponent } from './vueFixture.ts'
+import { loadComponent, loadModule, mountSsrComponent } from './vueFixture.ts'
+
+test('a compact folder action translates its accessible name and the current failure in place', async t => {
+    const { setLocale, setPanelLocale } = await loadModule('/resources/js/locale.ts')
+    t.after(() => { setPanelLocale(false); setLocale('ru') })
+    const action = await loadComponent('/resources/js/components/MessageFolderAction.vue')
+    t.mock.method(globalThis, 'fetch', () => Response.json({}, { status: 409 }))
+    const button = mountSsrComponent<{ submit(): Promise<void> }>(action, {
+        id: 37, folder: 'inbox', revision: 4, compact: true, subject: 'Заказ', refresh: async () => false,
+    })
+    t.after(button.unmount)
+    setLocale('en')
+    assert.match(await button.html(), /aria-label="Move to trash — Заказ"/)
+    await button.state.submit()
+    const english = await button.html()
+    assert.match(english, /aria-label="Check folder again — Заказ"/)
+    assert.match(english, /Could not check the message/)
+    setPanelLocale(true)
+    assert.match(await button.html(), /Не удалось проверить папку письма/)
+    setPanelLocale(false)
+    assert.match(await button.html(), /Could not check the message/)
+})
 
 test('a conflicted folder write retries only after reading its fresh revision', async t => {
     const action = await loadComponent('/resources/js/components/MessageFolderAction.vue')

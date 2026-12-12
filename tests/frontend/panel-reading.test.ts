@@ -12,7 +12,7 @@ const letter = {
     received_at: '2026-11-20T02:59:00+03:00',
 }
 
-async function render(screen: string, page: object, url: string) {
+async function render(screen: string, page: object, url: string, extraProps: object = {}) {
     const component = await loadComponent(`/resources/js/panel/${screen}.vue`)
     const router = createRouter({
         history: createMemoryHistory(),
@@ -20,7 +20,7 @@ async function render(screen: string, page: object, url: string) {
     })
     await router.push(url)
     const props = screen === 'Message' ? { page, readStartedAt: 0 } : { page }
-    return renderToString(createSSRApp(component, props).use(router))
+    return renderToString(createSSRApp(component, { ...props, ...extraProps }).use(router))
 }
 
 test('a filtered archive keeps the recipient and cursor when opening a letter and paging', async () => {
@@ -41,7 +41,32 @@ test('a filtered archive keeps the recipient and cursor when opening a letter an
     assert.match(html, /19\.11\.2026, 23:59/)
     assert.match(html, /Поиск по теме или получателю/)
     assert.match(html, /name="search"/)
+    assert.match(html, /<input[^>]*class="masked-recipient"/)
     assert.doesNotMatch(html, /Тема или отправитель/)
+})
+
+for (const searchStatus of ['loading', 'failed']) {
+    test(`returning to an exact recipient masks the domain with stale results (${searchStatus})`, async () => {
+        const previous = { user: admin, recipient: '', listQuery: {}, messages: { data: [] } }
+        const html = await render('Archive', previous, '/admin/archive?recipient=owner%40example.test', {
+            searchRecipient: letter.recipient, searchValue: letter.recipient, searchStatus,
+        })
+        assert.match(html, /<input[^>]*value="owner@example\.test"/)
+        assert.match(html, /<input[^>]*class="masked-recipient"/)
+        assert.match(html, /class="search-recipient"[^>]*>owner@<span[^>]*class="masked-domain"[^>]*>example\.test<\/span>/)
+    })
+}
+
+test('editing an exact recipient or switching to general search keeps the input readable', async () => {
+    const loaded = { user: admin, recipient: letter.recipient, listQuery: {}, messages: { data: [] } }
+    const editing = await render('Archive', loaded, '/admin/archive?recipient=owner%40example.test', {
+        searchRecipient: letter.recipient, searchValue: letter.recipient, searchStatus: 'editing',
+    })
+    assert.doesNotMatch(editing, /masked-recipient|search-recipient/)
+    const general = await render('Archive', loaded, '/admin/archive?search=owner%40example.test', {
+        searchRecipient: '', searchValue: letter.recipient, searchStatus: 'loading',
+    })
+    assert.doesNotMatch(general, /masked-recipient|search-recipient/)
 })
 
 test('the mailbox owner sees their own inbox without the administrator search or recipient column', async () => {
@@ -50,7 +75,8 @@ test('the mailbox owner sees their own inbox without the administrator search or
         messages: { data: [letter], current_page: 1, last_page: 1, total: 1, prev_page_url: null, next_page_url: null },
     }, '/admin')
     assert.match(html, /Моя почта/)
-    assert.match(html, /owner@example\.test/)
+    assert.match(html, /owner@<span[^>]*aria-hidden="true"[^>]*>example\.test<\/span>/)
+    assert.doesNotMatch(html, /title="owner@example\.test"/)
     assert.match(html, /Тема или отправитель/)
     assert.match(html, /name="q"/)
     assert.doesNotMatch(html, /Поиск по теме или получателю|recipient-cell|Без ящика|В ящики/)
@@ -171,11 +197,12 @@ test('only the owner sees the pending rule, its destination and confirmation con
     }
     const html = await render('Archive', page, '/admin')
     assert.match(html, /Ожидает подтверждения/)
-    assert.match(html, /confirm@example\.test/)
+    assert.match(html, /confirm@<span class="masked-domain" aria-hidden="true"[^>]*>example\.test<\/span>/)
+    assert.doesNotMatch(html, /confirm@example\.test/)
     assert.match(html, /autocomplete="one-time-code"/)
     assert.match(html, /Выслать код снова/)
     assert.match(html, /Отменить/)
-    assert.doesNotMatch(await render('Archive', { ...page, user: admin }, '/admin/archive'), /confirm@example\.test/)
+    assert.doesNotMatch(await render('Archive', { ...page, user: admin }, '/admin/archive'), /confirm@/)
     const paused = await render('Archive', { ...page, forwarding: {
         ...page.forwarding, sending_enabled: false, code_expires_at: null,
     } }, '/admin#auto-forwarding')

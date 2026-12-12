@@ -7,6 +7,21 @@ use Tests\TestCase;
 
 class VueShellTest extends TestCase
 {
+    public function test_public_language_cookie_selects_the_initial_html_without_affecting_the_panel(): void
+    {
+        $this->withoutVite();
+        $this->withUnencryptedCookie('mailmm_locale', 'en');
+        foreach (['/' => '24 hours', '/help' => 'How do I receive an email?', '/about' => '365 days'] as $path => $text) {
+            $this->get($path)->assertOk()->assertSee('<html lang="en"', false)
+                ->assertHeader('Cache-Control', 'no-store, private')
+                ->assertSeeText($text)->assertSeeText('About')->assertSeeText('Help')
+                ->assertDontSee('Временная почта')->assertDontSee('Помощь');
+        }
+        $this->get('/admin/login')->assertOk()->assertSee('<html lang="ru"', false)->assertSeeText('Панель');
+        $this->withUnencryptedCookie('mailmm_locale', 'xx')->get('/help')->assertOk()
+            ->assertSee('<html lang="ru"', false)->assertSeeText('Как получить письмо?');
+    }
+
     public function test_public_pages_and_panel_login_boot_the_same_application(): void
     {
         $this->withoutVite();

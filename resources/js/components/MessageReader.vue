@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { ArrowLeft, Copy, Download, Forward, Paperclip } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
+import { readerText } from '../i18n/reader'
+import { locale } from '../locale'
 import type { EmailMessage, MessageSummary } from '../model/types'
 import { manualForwardBlockMessage } from '../panel/forwarding'
 import MailboxWarning from './MailboxWarning.vue'
@@ -17,8 +19,8 @@ const props = defineProps<{ summary: MessageSummary, message: EmailMessage | nul
 defineEmits<{ back: [], retry: [] }>()
 const mailbox = useEmailStore()
 const actions = useActionGuard(() => mailbox.isAdmin)
-const date = new Intl.DateTimeFormat('ru', { dateStyle: 'long', timeStyle: 'short' })
-const decimals = new Intl.NumberFormat('ru', { maximumFractionDigits: 1 })
+const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'long', timeStyle: 'short' }))
+const decimals = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }))
 const message = computed(() => props.message?.id === props.summary.id ? props.message : null)
 const temporary = computed(() => !!mailbox.mailbox?.expires_at)
 const readerKey = computed(() => `${mailbox.mailbox?.id}:${props.summary.id}:${temporary.value}`)
@@ -48,19 +50,19 @@ const { textElement: codeText, state: copyState, blocked: copyBlocked, copy: cop
     useCopyText(() => code.value, () => readerKey.value, () => mailbox.isAdmin)
 
 function fileSize(size: number) {
-    if (size < 1024) return size + ' Б'
-    if (size < 1024 * 1024) return decimals.format(size / 1024) + ' КБ'
-    return decimals.format(size / (1024 * 1024)) + ' МБ'
+    if (size < 1024) return size + ' ' + readerText.value.bytes
+    if (size < 1024 * 1024) return decimals.value.format(size / 1024) + ' ' + readerText.value.kilobytes
+    return decimals.value.format(size / (1024 * 1024)) + ' ' + readerText.value.megabytes
 }
 </script>
 
 <template>
     <article class="reader" aria-labelledby="letter-subject">
-        <button type="button" class="text-btn reader-back" @click="$emit('back')"><ArrowLeft /> К входящим</button>
-        <h3 id="letter-subject" tabindex="-1">{{ (message?.subject ?? summary.subject) || 'Без темы' }}</h3>
+        <button type="button" class="text-btn reader-back" @click="$emit('back')"><ArrowLeft /> {{ readerText.back }}</button>
+        <h3 id="letter-subject" tabindex="-1">{{ (message?.subject ?? summary.subject) || readerText.noSubject }}</h3>
         <dl class="letter-meta">
-            <dt>От кого</dt><dd>{{ (message?.from ?? summary.from) || 'Отправитель не указан' }}</dd>
-            <dt>Получено</dt><dd><time :datetime="summary.received_at">{{ date.format(new Date(summary.received_at)) }}</time></dd>
+            <dt>{{ readerText.from }}</dt><dd>{{ (message?.from ?? summary.from) || readerText.unknownSender }}</dd>
+            <dt>{{ readerText.received }}</dt><dd><time :datetime="summary.received_at">{{ date.format(new Date(summary.received_at)) }}</time></dd>
         </dl>
         <MessageFolderAction v-if="message?.can_manage_trash && message.reset_revision !== undefined && message.folder === 'inbox'"
             :key="message.id" :id="message.id" :folder="message.folder" :revision="message.reset_revision"
@@ -68,37 +70,37 @@ function fileSize(size: number) {
         <div v-if="code" class="verification-code">
             <strong ref="codeText" dir="ltr">{{ code }}</strong>
             <button type="button" class="text-btn" :aria-disabled="copyBlocked || undefined" @click="copyCode">
-                <Copy aria-hidden="true" /> {{ copyState === 'copied' ? 'Скопировано' : 'Скопировать код' }}
+                <Copy aria-hidden="true" /> {{ copyState === 'copied' ? readerText.copied : readerText.copyCode }}
             </button>
             <span role="status" :class="{ 'visually-hidden': copyState !== 'manual' }">{{
-                copyState === 'manual' ? 'Код выделен. Скопируйте его через меню браузера.'
-                    : copyState === 'copied' ? 'Код скопирован' : ''
+                copyState === 'manual' ? readerText.manualCopy
+                    : copyState === 'copied' ? readerText.codeCopied : ''
             }}</span>
         </div>
         <MailboxWarning :message="error" />
-        <button v-if="error" type="button" class="text-btn" @click="$emit('retry')">Повторить загрузку письма</button>
-        <p v-else-if="!message" role="status" class="letter-body">Загружаем письмо…</p>
+        <button v-if="error" type="button" class="text-btn" @click="$emit('retry')">{{ readerText.retry }}</button>
+        <p v-else-if="!message" role="status" class="letter-body">{{ readerText.loading }}</p>
         <HtmlMailBody v-else-if="message.html_preview" :key="readerKey" v-model:text-only="textOnly"
             :html="message.html_preview" :plain-text="message.body_text"
             :read-visible-text="temporary" @visible-text="onVisibleText" />
-        <p v-else class="letter-body"><PlainMailBody :text="message.body_text?.trim() || 'В письме нет текста.'" /></p>
+        <p v-else class="letter-body"><PlainMailBody :text="message.body_text?.trim() || readerText.empty" /></p>
         <div v-if="message?.attachments.length" class="attachments">
-            <h4><Paperclip /> Вложения · {{ message.attachments.length }}</h4>
+            <h4><Paperclip /> {{ readerText.attachments }} · {{ message.attachments.length }}</h4>
             <ul>
                 <li v-for="file in message.attachments" :key="file.url">
                     <a :href="file.url" :download="file.filename" :aria-disabled="actions.blocked(file.url) || undefined"
                         @click="actions.run(file.url, 1000, () => true) || $event.preventDefault()">
-                        <span>{{ file.filename || 'Вложение' }}</span>
+                        <span>{{ file.filename || readerText.attachment }}</span>
                         <small v-if="file.size !== null">{{ fileSize(file.size) }}</small>
-                        <Download aria-label="Скачать" />
+                        <Download :aria-label="readerText.download" />
                     </a>
                 </li>
             </ul>
         </div>
         <RouterLink v-if="message?.forwarding?.available" class="text-btn forward-link" :to="'/admin/messages/' + message.id + '#forward'">
-            <Forward aria-hidden="true" /> Переслать
+            <Forward aria-hidden="true" /> {{ readerText.forward }}
         </RouterLink>
-        <p v-else-if="message?.forwarding?.reason" class="forward-hint">{{ manualForwardBlockMessage(message.forwarding.reason) }}</p>
+        <p v-else-if="message?.forwarding?.reason" class="forward-hint">{{ manualForwardBlockMessage(message.forwarding.reason, locale) }}</p>
     </article>
 </template>
 

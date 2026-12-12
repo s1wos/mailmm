@@ -3,26 +3,18 @@ import { realtimeKey, subscribeMailbox } from './bootstrap'
 import { MailboxSocket, SocketError } from './mailboxSocket'
 import type { useEmailStore } from './stores/emailStore'
 import { useActionGuard } from './useActionGuard'
-
-const labels = {
-    connecting: 'Подключаемся',
-    ready: 'Автообновление включено',
-    recovering: 'Восстанавливаем соединение',
-    configuration: 'Автообновление недоступно',
-    unavailable: 'Получение ящика приостановлено',
-    denied: 'Доступ к ящику завершён',
-}
+import { inboxText } from './i18n/inbox'
 
 export function useMailboxSync(store: ReturnType<typeof useEmailStore>) {
     const now = ref(store.serverNow())
     const online = ref(navigator.onLine)
-    const state = ref<keyof typeof labels>('connecting')
+    const state = ref<keyof typeof inboxText.value.status>('connecting')
     const manualCheck = ref<'idle' | 'checking' | 'checked'>('idle')
     const guard = useActionGuard(() => store.isAdmin)
-    const statusText = computed(() => online.value ? labels[state.value] : 'Нет соединения')
+    const statusText = computed(() => online.value ? inboxText.value.status[state.value] : inboxText.value.offline)
     const manualDisabled = computed(() => !online.value || store.rotating || state.value !== 'ready')
     const refreshWarning = computed(() => {
-        if (!online.value) return 'Нет соединения. Почта обновится, когда сеть появится.'
+        if (!online.value) return inboxText.value.offlineHint
         return manualCheck.value === 'checking' ? '' : store.error
     })
     const { echo, configurationFailed } = inject(realtimeKey, { echo: null, configurationFailed: ref(false) })

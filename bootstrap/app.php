@@ -22,6 +22,7 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->encryptCookies(except: ['mailmm_locale']);
         $middleware->prepend(PanelHeaders::class);
         $middleware->web(append: OmitUnchangedSessionCookies::class);
         $middleware->appendToPriorityList(EncryptCookies::class, OmitUnchangedSessionCookies::class);

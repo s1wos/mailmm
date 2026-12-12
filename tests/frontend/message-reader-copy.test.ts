@@ -4,7 +4,7 @@ import { createPinia } from 'pinia'
 import { reactive } from 'vue'
 import type { EmailMessage, MessageSummary } from '../../resources/js/model/types.ts'
 import { useEmailStore } from '../../resources/js/stores/emailStore.ts'
-import { loadComponent, mountSsrComponent } from './vueFixture.ts'
+import { loadComponent, loadModule, mountSsrComponent } from './vueFixture.ts'
 
 function letter(id: number, text: string): EmailMessage & MessageSummary {
     return {
@@ -60,6 +60,71 @@ test('the public reader explains why forwarding is blocked for this letter', asy
     const html = await reader.html()
     assert.match(html, /Почтовый фильтр заблокировал пересылку/)
     assert.doesNotMatch(html, /#forward/)
+})
+
+test('switching languages updates the reader without changing the open HTML message', async t => {
+    const { setLocale } = await loadModule('/resources/js/locale.ts')
+    t.after(() => setLocale('ru'))
+    const reader = await mountReader(t)
+    const message = reader.props.message!
+    reader.props.summary.received_at = '2026-01-15T12:00:00Z'
+    message.from = 'Отдел продаж'
+    message.html_preview = '<p>Ваш код: 004219</p>'
+    message.attachments = [{ filename: 'Счёт.pdf', url: '/files/1', size: 1536, mime: 'application/pdf' }]
+    message.forwarding = { available: false, reason: 'blocked_by_filter', content: 'original' }
+    reader.state.onVisibleText('Ваш код: 004219', message.html_preview)
+    const russian = await reader.html()
+    assert.match(russian, /1,5 КБ/)
+    const source = russian.match(/srcdoc="[^"]+"/)?.[0]
+    assert.ok(source)
+    assert.match(source, /&lt;p&gt;Ваш код: 004219&lt;\/p&gt;/)
+
+    setLocale('en')
+    const english = await reader.html()
+    assert.match(english, /Back to inbox/)
+    assert.match(english, /From<\/dt><dd[^>]*>Отдел продаж/)
+    assert.match(english, />Вход<\/h3>/)
+    assert.match(english, /January/)
+    assert.match(english, /Copy code/)
+    assert.match(english, /Show plain text/)
+    assert.match(english, /title="Message content"/)
+    assert.equal(english.match(/srcdoc="[^"]+"/)?.[0], source)
+    assert.match(english, /Attachments · 1/)
+    assert.match(english, /download="Счёт.pdf"/)
+    assert.match(english, /1\.5 KB/)
+    assert.match(english, /aria-label="Download"/)
+    assert.match(english, /mail filter blocked forwarding/)
+})
+
+test('switching languages keeps the copied code and its original feedback timer', async t => {
+    const { setLocale } = await loadModule('/resources/js/locale.ts')
+    t.after(() => setLocale('ru'))
+    const reader = await mountReader(t)
+    const pending = reader.state.copyCode()
+    reader.writes[0].finish()
+    await pending
+    setLocale('en')
+    const english = await reader.html()
+    assert.match(english, /Code copied/)
+    assert.match(english, /Ваш код: 004219/)
+    assert.equal(reader.timer.mock.callCount(), 1)
+    setLocale('ru')
+    assert.match(await reader.html(), /Код скопирован/)
+})
+
+test('missing headers, loading and retry prompts follow the reader language', async t => {
+    const { setLocale } = await loadModule('/resources/js/locale.ts')
+    t.after(() => setLocale('ru'))
+    setLocale('en')
+    const reader = await mountReader(t)
+    reader.props.summary.subject = null
+    reader.props.message = null
+    const loading = await reader.html()
+    assert.match(loading, /No subject/)
+    assert.match(loading, /Unknown sender/)
+    assert.match(loading, /Loading message/)
+    reader.props.error = 'Message unavailable'
+    assert.match(await reader.html(), /Retry loading message/)
 })
 
 test('copy feedback belongs to the current message and mailbox even when their codes match', async t => {

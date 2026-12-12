@@ -2,6 +2,7 @@
 import { computed, onScopeDispose, ref, useId } from 'vue'
 import { useCopyText } from '../useCopyText'
 import { PanelHttpError, panelRequestWithTimeout } from './http'
+import DomainMxCheck from './DomainMxCheck.vue'
 import PanelIcon from './PanelIcon.vue'
 
 type DeliveryCheck = { recipient: string, expires_at: string, serverTime: string }
@@ -74,6 +75,7 @@ async function generate() {
                     <template v-else-if="state === 'manual'">Скопируйте выделенный адрес вручную.</template>
                 </p>
             </template>
+            <DomainMxCheck :domain-id="domainId" />
         </div>
     </details>
 </template>

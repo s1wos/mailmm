@@ -35,6 +35,7 @@ test('settings offer a delivery check for each saved domain before or after enab
     const html = await renderToString(createSSRApp(Settings, { page }).use(await settingsRouter()))
     const rows = Array.from(html.matchAll(/<li\b[^>]*>(.*?)<\/li>/gs), match => match[1])
     assert.equal(rows.length, 2)
+    for (const row of rows) assert.match(row, /Проверить MX/)
     assert.match(rows[0], /Проверить приём на active\.test/)
     assert.match(rows[1], /Проверить приём на receive-only\.test/)
     assert.match(rows[1], /Включить выдачу на receive-only\.test/)

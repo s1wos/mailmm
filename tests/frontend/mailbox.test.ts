@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { useEmailStore } from '../../resources/js/stores/emailStore.ts'
+import { setLocale } from '../../resources/js/locale.ts'
 
 const first = { id: 1, email: 'first@mail.test', expires_at: '2099-01-02T00:00:00Z' }
 const second = { ...first, id: 2, email: 'second@mail.test' }
@@ -15,6 +16,43 @@ const list = (id: number, data = [message], cursor: string | null = null) => Res
 )
 
 beforeEach(() => setActivePinia(createPinia()))
+
+test('active mailbox warnings switch language without another request', async t => {
+    t.after(() => setLocale('ru'))
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 'guest_issuance_paused' }, { status: 503 }))
+    const store = useEmailStore()
+    await store.refresh()
+    assert.match(store.error, /приостановлена/)
+    setLocale('en')
+    assert.match(store.error, /paused/)
+    assert.equal(fetch.mock.callCount(), 1)
+    store.revoke()
+    assert.match(store.error, /session has ended/i)
+    setLocale('ru')
+    assert.match(store.error, /Сессия завершена/)
+})
+
+test('a malformed success response shows a translated service error without response fragments', async t => {
+    t.after(() => setLocale('ru'))
+    t.mock.method(globalThis, 'fetch', async () => new Response('<html>gateway error</html>'))
+    const store = useEmailStore()
+    await store.refresh()
+    assert.equal(store.error, 'Сервис временно недоступен. Попробуйте ещё раз.')
+    setLocale('en')
+    assert.equal(store.error, 'The service is temporarily unavailable. Try again.')
+})
+
+test('the English address dialog explains a stale domain choice and keeps the mailbox', async t => {
+    t.after(() => setLocale('ru'))
+    setLocale('en')
+    t.mock.method(globalThis, 'fetch', async () => Response.json({
+        errors: { domain: ['Этот домен недоступен для выдачи.'] }, options: [],
+    }, { status: 422 }))
+    const store = useEmailStore()
+    store.mailbox = first
+    assert.match(await store.rotate({ domain: 'mail.test' }) ?? '', /domain is unavailable/i)
+    assert.equal(store.mailbox?.id, first.id)
+})
 
 test('an account change discards a late mailbox response and clears the panel link', async (t) => {
     const pending = Promise.withResolvers<Response>()

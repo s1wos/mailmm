@@ -20,7 +20,7 @@ for (const reader of ['public', 'panel']) {
         const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component }] })
         await router.push('/')
         const props = reader === 'public' ? { summary: letter, message: letter, error: '' }
-            : { page: { user: { id: 1, is_admin: false }, letter, backUrl: '/' } }
+            : { page: { user: { id: 1, is_admin: false }, letter, backUrl: '/' }, readStartedAt: 0 }
         const descriptor = Object.getOwnPropertyDescriptor(URL, 'canParse')!
         Reflect.deleteProperty(URL, 'canParse')
         t.after(() => Object.defineProperty(URL, 'canParse', descriptor))

@@ -1,25 +1,31 @@
 <script setup lang="ts">
-import { onMounted, ref, watch, watchEffect } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { TriangleAlert, X } from '@lucide/vue'
+import { readerText } from '../i18n/reader'
+import { locale } from '../locale'
 
 const props = defineProps<{ message: string }>()
 const emit = defineEmits<{ dismiss: [] }>()
 const dismissed = ref(false)
-watch(() => props.message, () => { dismissed.value = false })
+let timer: number | undefined
 
 function dismiss() {
     if (dismissed.value) return
+    window.clearTimeout(timer)
     dismissed.value = true
     emit('dismiss')
 }
 
 onMounted(() => {
-    watchEffect(onCleanup => {
-        if (!props.message || dismissed.value) return
-        const timer = window.setTimeout(dismiss, 5000)
-        onCleanup(() => window.clearTimeout(timer))
-    })
+    watch([() => props.message, locale], ([message, language], [previous, previousLanguage]) => {
+        // Translating an existing warning preserves both its deadline and its dismissal.
+        if (previous && message && language !== previousLanguage) return
+        window.clearTimeout(timer)
+        dismissed.value = false
+        if (message) timer = window.setTimeout(dismiss, 5000)
+    }, { immediate: true })
 })
+onBeforeUnmount(() => window.clearTimeout(timer))
 </script>
 
 <template>
@@ -27,7 +33,7 @@ onMounted(() => {
         <div class="mailbox-warning">
             <span class="warning-symbol" aria-hidden="true"><TriangleAlert /></span>
             <p role="alert">{{ message }}</p>
-            <button type="button" class="warning-close" aria-label="Закрыть предупреждение" @click="dismiss">
+            <button type="button" class="warning-close" :aria-label="readerText.closeWarning" @click="dismiss">
                 <X aria-hidden="true" />
             </button>
         </div>

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { LoaderCircle, RefreshCw } from '@lucide/vue'
 import { MoveToInbox, TrashCan } from './folderIcons'
 import type { MailFolder } from '../model/types'
+import { readerText } from '../i18n/reader'
 import { panelRequestWithTimeout } from '../panel/http'
 
 const props = defineProps<{
@@ -15,10 +16,11 @@ const props = defineProps<{
     refresh: () => Promise<boolean>
 }>()
 const pending = ref(false)
-const notice = ref('')
+const notice = ref<'checkFailed' | 'moveFailed' | null>(null)
 const needsRefresh = ref(false)
 const button = ref<HTMLButtonElement>()
-const label = computed(() => needsRefresh.value ? 'Проверить папку ещё раз' : props.folder === 'trash' ? 'Вернуть во входящие' : 'В корзину')
+const label = computed(() => needsRefresh.value ? readerText.value.checkFolder
+    : props.folder === 'trash' ? readerText.value.restore : readerText.value.trash)
 const glyph = computed(() => {
     if (pending.value) return LoaderCircle
     if (needsRefresh.value) return RefreshCw
@@ -43,7 +45,7 @@ onBeforeUnmount(() => {
 async function submit() {
     if (pending.value) return
     pending.value = true
-    notice.value = ''
+    notice.value = null
     const original = props.folder
     let failed = false
     try {
@@ -59,8 +61,8 @@ async function submit() {
         }
         if (lifetime.signal.aborted) return
         needsRefresh.value = !await props.refresh().catch(() => false)
-        if (needsRefresh.value) notice.value = 'Не удалось проверить папку письма.'
-        else if (failed && props.folder === original) notice.value = 'Письмо осталось в этой папке. Можно повторить действие.'
+        if (needsRefresh.value) notice.value = 'checkFailed'
+        else if (failed && props.folder === original) notice.value = 'moveFailed'
     } finally {
         pending.value = false
     }
@@ -71,11 +73,11 @@ async function submit() {
     <div class="folder-action" :class="{ compact }">
         <button ref="button" type="button" :class="compact ? 'folder-icon' : buttonClass" :disabled="pending && !compact"
             :aria-disabled="pending || undefined" :aria-busy="pending" :title="compact ? label : undefined"
-            :aria-label="compact ? label + ' — ' + (subject || 'Без темы') : undefined" @click="submit">
+            :aria-label="compact ? label + ' — ' + (subject || readerText.noSubject) : undefined" @click="submit">
             <component :is="glyph" class="folder-glyph" :size="16" non-scaling-stroke aria-hidden="true" focusable="false" />
             <template v-if="!compact">{{ label }}</template>
         </button>
-        <p v-if="notice" role="status">{{ notice }}</p>
+        <p v-if="notice" role="status">{{ readerText[notice] }}</p>
     </div>
 </template>
 

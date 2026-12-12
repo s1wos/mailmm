@@ -6,7 +6,10 @@ const inboxPositions = new Map<number, { mailboxId: number, top: number }>()
 import { computed, nextTick, onMounted, ref, watch, watchEffect, watchPostEffect } from 'vue'
 import { useRouter } from 'vue-router'
 import { Check, ChevronDown, Inbox, Mail, MailOpen, Paperclip, RefreshCw } from '@lucide/vue'
-import { home } from '../../content/public-pages.json'
+import { locale } from '../locale'
+import { pages } from '../i18n/pages'
+import { inboxText as text } from '../i18n/inbox'
+import { readerText } from '../i18n/reader'
 import { useMailboxSync } from '../useMailboxSync'
 import { useEmailStore } from '../stores/emailStore'
 import { readerMatchesList, type InboxAnchor } from '../router/scroll'
@@ -42,12 +45,12 @@ onMounted(() => {
         stop()
     })
 })
-const shortDate = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short' })
-const time = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' })
-const today = new Intl.DateTimeFormat('ru', { weekday: 'long', day: 'numeric', month: 'long' })
+const shortDate = computed(() => new Intl.DateTimeFormat(locale.value, { day: 'numeric', month: 'short' }))
+const time = computed(() => new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }))
+const today = computed(() => new Intl.DateTimeFormat(locale.value, { weekday: 'long', day: 'numeric', month: 'long' }))
 const messageDate = (value: string) => {
     const received = new Date(value)
-    return received.toDateString() === new Date(now.value).toDateString() ? time.format(received) : shortDate.format(received)
+    return received.toDateString() === new Date(now.value).toDateString() ? time.value.format(received) : shortDate.value.format(received)
 }
 function readMessage(id: number) {
     const request = store.openMessage(id)
@@ -160,24 +163,24 @@ async function loadMore() {
     <div class="mail-page" :class="{ 'reading-letter': selected }">
         <header class="page-heading">
             <div>
-                <h1>{{ permanent ? 'Моя почта' : home.heading }}</h1>
-                <p v-if="!permanent">{{ home.intro }}</p>
+                <h1>{{ permanent ? text.permanent : pages.home.heading }}</h1>
+                <p v-if="!permanent">{{ pages.home.intro }}</p>
                 <p class="today">{{ today.format(now) }}</p>
             </div>
         </header>
         <AddressCard :now="now" />
         <section class="mail-section" aria-labelledby="inbox-title">
             <div class="inbox-heading">
-                <h2 id="inbox-title" ref="inboxTitle" tabindex="-1">Входящие <span v-if="store.checkedAt" class="count">{{ store.messages.length }}{{ store.nextCursor ? '+' : '' }}</span></h2>
-                <RouterLink v-if="store.mailbox?.can_manage_trash" class="text-btn trash-link" to="/admin?folder=trash">Корзина</RouterLink>
+                <h2 id="inbox-title" ref="inboxTitle" tabindex="-1">{{ text.inbox }} <span v-if="store.checkedAt" class="count">{{ store.messages.length }}{{ store.nextCursor ? '+' : '' }}</span></h2>
+                <RouterLink v-if="store.mailbox?.can_manage_trash" class="text-btn trash-link" to="/admin?folder=trash">{{ text.trash }}</RouterLink>
                 <button class="btn neutral-btn check-mail" type="button" :class="{ checked: manualCheck === 'checked' }"
                     :disabled="manualDisabled" :aria-disabled="guard.blocked('check') || undefined"
                     :aria-busy="manualCheck === 'checking'" @click="checkMail">
                     <Check v-if="manualCheck === 'checked'" aria-hidden="true" />
                     <RefreshCw v-else :class="{ spinning: manualCheck === 'checking' }" aria-hidden="true" />
                     <span class="check-label">
-                        <span :class="{ 'sizing-label': manualCheck !== 'idle' }">Проверить почту</span>
-                        <span v-if="manualCheck !== 'idle'">{{ manualCheck === 'checking' ? 'Проверяем…' : 'Проверено' }}</span>
+                        <span :class="{ 'sizing-label': manualCheck !== 'idle' }">{{ text.check }}</span>
+                        <span v-if="manualCheck !== 'idle'">{{ manualCheck === 'checking' ? text.checking : text.checked }}</span>
                     </span>
                 </button>
             </div>
@@ -185,10 +188,10 @@ async function loadMore() {
             <div class="mail-surface">
                 <div v-if="!store.messages.length" class="empty-state">
                     <div class="tray" aria-hidden="true"><span class="mail-tile mail-tile-back"></span><span class="mail-tile"><Mail /></span></div>
-                    <h3 v-if="!store.checkedAt && (store.loading || store.rotating)">Загружаем почту…</h3>
-                    <h3 v-else-if="!store.checkedAt && (store.error || !online)">Почта недоступна</h3>
-                    <h3 v-else>Писем пока нет</h3>
-                    <p v-if="store.checkedAt">Письма, отправленные на ваш адрес,<br>появятся здесь автоматически.</p>
+                    <h3 v-if="!store.checkedAt && (store.loading || store.rotating)">{{ text.loading }}</h3>
+                    <h3 v-else-if="!store.checkedAt && (store.error || !online)">{{ text.unavailable }}</h3>
+                    <h3 v-else>{{ text.empty }}</h3>
+                    <p v-if="store.checkedAt">{{ text.sent }}<br>{{ text.appear }}</p>
                 </div>
                 <div v-else class="mail-panes">
                     <div class="list-pane">
@@ -197,16 +200,16 @@ async function loadMore() {
                                 <button :id="'letter-' + message.id" class="letter-preview" type="button" :class="{ chosen: selected?.id === message.id }"
                                     :aria-disabled="guard.blocked('open:' + message.id) || undefined"
                                     :aria-current="selected?.id === message.id ? 'true' : undefined" @click="openMessage(message.id)">
-                                    <span class="sender-initial" aria-hidden="true">{{ message.from?.trim().charAt(0).toLocaleUpperCase('ru') || '@' }}</span>
-                                    <span class="sender">{{ message.from || 'Отправитель не указан' }}</span>
+                                    <span class="sender-initial" aria-hidden="true">{{ message.from?.trim().charAt(0).toLocaleUpperCase(locale) || '@' }}</span>
+                                    <span class="sender">{{ message.from || readerText.unknownSender }}</span>
                                     <span class="letter-time">
                                         <template v-if="message.has_attachments">
                                             <Paperclip aria-hidden="true" />
-                                            <span class="visually-hidden">Есть вложения</span>
+                                            <span class="visually-hidden">{{ text.attachments }}</span>
                                         </template>
                                         <time :datetime="message.received_at">{{ messageDate(message.received_at) }}</time>
                                     </span>
-                                    <span class="subject">{{ message.subject || 'Без темы' }}</span>
+                                    <span class="subject">{{ message.subject || readerText.noSubject }}</span>
                                 </button>
                                 <MessageFolderAction v-if="store.mailbox?.can_manage_trash && store.inboxFolderRevision !== undefined"
                                     compact :id="message.id" :subject="message.subject" folder="inbox"
@@ -215,18 +218,18 @@ async function loadMore() {
                         </ul>
                         <MailboxWarning :message="store.moreError" />
                         <button v-if="store.nextCursor" class="more-btn" type="button" :disabled="store.loadingMore || store.loading || store.checkingSocket" :aria-disabled="guard.blocked('more:' + store.nextCursor) || undefined" @click="loadMore">
-                            <ChevronDown /> {{ store.loadingMore ? 'Загружаем…' : 'Показать ещё' }}
+                            <ChevronDown /> {{ store.loadingMore ? text.loadingMore : text.more }}
                         </button>
                     </div>
                     <MessageReader v-if="selected" :summary="selected" :message="store.detail" :error="store.detailError"
                         @back="back" @retry="retryMessage" />
-                    <div v-else class="reader-placeholder"><MailOpen aria-hidden="true" /><p>Выберите письмо для чтения</p></div>
+                    <div v-else class="reader-placeholder"><MailOpen aria-hidden="true" /><p>{{ text.select }}</p></div>
                 </div>
                 <div class="mail-status">
                     <span><Inbox aria-hidden="true" />{{ statusText }}</span>
-                    <span v-if="store.checkedAt"><span class="last-checked-label">Проверено </span>{{ time.format(store.checkedAt) }}</span>
+                    <span v-if="store.checkedAt"><span class="last-checked-label">{{ text.checked }} </span>{{ time.format(store.checkedAt) }}</span>
                 </div>
-                <span class="visually-hidden" role="status">{{ manualCheck === 'checked' ? 'Почта проверена. ' : '' }}{{ store.checkedAt ? 'Загружено писем: ' + store.messages.length : '' }}</span>
+                <span class="visually-hidden" role="status">{{ manualCheck === 'checked' ? text.checkedMail + ' ' : '' }}{{ store.checkedAt ? text.loaded + ': ' + store.messages.length : '' }}</span>
             </div>
         </section>
     </div>

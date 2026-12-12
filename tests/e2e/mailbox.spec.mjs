@@ -1501,8 +1501,10 @@ test('the filtered archive keeps its place when paging and returning from a lett
     await expect(reset).toBeFocused()
     await expect(reset).toBeInViewport({ ratio: 1 })
     const first = page.locator('.mail-row').first()
-    for (const address of [sender, recipient]) {
-        const cell = first.getByText(address, { exact: true })
+    const masked = first.locator('.recipient-cell')
+    await expect(masked).toHaveText(recipient)
+    await expect(masked.locator('[aria-hidden="true"]')).toHaveCSS('filter', /^blur\(/)
+    for (const cell of [first.getByText(sender, { exact: true }), masked]) {
         expect(await cell.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     }
     await search.fill('reader-')
@@ -1554,6 +1556,7 @@ test('the temporary mailboxes tab shows guest details and replaces a closed addr
         await login(page, stack.url, stack.admin)
         const temporaryTab = page.getByRole('link', { name: 'Временные ящики', exact: true }).first()
         await temporaryTab.click()
+        await page.getByRole('button', { name: 'Показать домены', exact: true }).click()
         const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: mailbox.email, exact: true }) })
         await expect(row.locator('time').first()).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/)
         await expect(row.locator('time').last()).toHaveAttribute('datetime', mailbox.expires_at)
@@ -2322,6 +2325,7 @@ test('Postfix checks test addresses and can switch a receive-only domain to catc
     await letter.click()
     await expect(page.getByRole('heading', { name: subject })).toBeVisible()
     await expect(page.getByText(body, { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Показать домены', exact: true }).click()
     await expect(page.getByText(recipient, { exact: true })).toBeVisible()
     expect(await downloadBytes(page, 'documents.mime')).toEqual(Buffer.from(bundle))
     expect(await downloadBytes(page, 'smime.p7s')).toEqual(signature)

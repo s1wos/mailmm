@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { readerText } from '../i18n/reader'
 import { splitMailLinks } from './mailLinks'
 import PlainMailBody from './PlainMailBody.vue'
 
@@ -129,10 +130,10 @@ watch(frame, (element, _, onCleanup) => {
 <template>
     <div class="formatted-mail">
         <button v-if="plainText?.trim()" type="button" class="version-switch" @click="textOnly = !textOnly">
-            {{ textOnly ? 'Показать HTML-версию' : 'Показать текстовую версию' }}
+            {{ textOnly ? readerText.showHtml : readerText.showText }}
         </button>
         <div v-if="textOnly && plainText?.trim()" class="plain-version"><PlainMailBody :text="plainText" /></div>
-        <iframe v-else :key="html" ref="frame" title="Содержимое письма" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        <iframe v-else :key="html" ref="frame" :title="readerText.content" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
             referrerpolicy="no-referrer" :srcdoc="source" />
     </div>
 </template>

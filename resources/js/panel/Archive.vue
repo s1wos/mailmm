@@ -4,6 +4,8 @@ import { RouterLink, useRouter } from 'vue-router'
 import { X } from '@lucide/vue'
 import MessageFolderAction from '../components/MessageFolderAction.vue'
 import PanelHeading from './PanelHeading.vue'
+import PanelAddress from './PanelAddress.vue'
+import { usePanelDomains } from './domainVisibility'
 import PanelIcon from './PanelIcon.vue'
 import PanelLetters from './PanelLetters.vue'
 import PanelPagination from './PanelPagination.vue'
@@ -18,6 +20,7 @@ const props = defineProps<{
     refresh?: 'loading' | 'failed'
     refreshFolder?: () => Promise<boolean>
     searchValue?: string
+    searchRecipient?: string
     searchStatus?: 'editing' | 'loading' | 'failed'
     delivery?: ArchivePage['delivery']
     shortSearch?: boolean
@@ -32,6 +35,7 @@ const activeFilter = computed(() => props.page.user.is_admin ? props.page.recipi
 const filter = ref(activeFilter.value)
 watch([activeFilter, () => props.page.folder], () => { filter.value = activeFilter.value })
 const searchInput = ref<HTMLInputElement>()
+const domainsVisible = usePanelDomains()
 const field = computed({
     get: () => props.page.user.is_admin ? props.searchValue ?? activeFilter.value : filter.value,
     set(text: string) {
@@ -40,6 +44,11 @@ const field = computed({
     },
 })
 const trash = computed(() => props.page.folder === 'trash')
+const maskRecipient = computed(() => {
+    const recipient = props.searchRecipient ?? props.page.recipient
+    return !domainsVisible.value && props.page.user.is_admin && props.searchStatus !== 'editing'
+        && !!recipient && field.value === recipient
+})
 const listTitle = computed(() => {
     if (trash.value) return 'Корзина'
     if (props.page.user.is_admin && activeFilter.value) return props.searchStatus ? 'Предыдущие результаты' : 'Результаты поиска'
@@ -70,7 +79,6 @@ function clearSearch() {
     <PanelHeading
         :title="page.user.is_admin ? 'Архив писем' : 'Моя почта'"
         :user="page.user"
-        :description="page.user.is_admin ? undefined : page.user.email"
     />
     <details v-if="!page.user.is_admin && !trash" class="owner-password">
         <summary class="button secondary"><PanelIcon name="key-round" />Сменить пароль</summary>
@@ -100,10 +108,12 @@ function clearSearch() {
             <span class="input-icon">
                 <PanelIcon name="search" />
                 <input :id="filterName" ref="searchInput" v-model="field" :name="filterName" :type="page.user.is_admin ? 'text' : 'search'"
+                    :class="{ 'masked-recipient': maskRecipient }"
                     :role="page.user.is_admin ? 'searchbox' : undefined" enterkeyhint="search"
                     :aria-describedby="page.user.is_admin ? 'archive-search-hint' : undefined"
                     :placeholder="page.user.is_admin ? 'Слово или начало адреса' : 'Тема, имя или email'" :maxlength="page.user.is_admin ? 254 : 200"
                     @keydown.esc="page.user.is_admin && clearSearch()">
+                <PanelAddress v-if="maskRecipient" class="search-recipient" :address="field" aria-hidden="true" />
                 <button v-if="page.user.is_admin && field" class="search-clear" type="button" aria-label="Очистить поиск" title="Очистить поиск" @click="clearSearch">
                     <X class="icon" aria-hidden="true" />
                 </button>

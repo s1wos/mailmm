@@ -1,0 +1,32 @@
+{
+    "ru": {
+        "skip": "К содержимому",
+        "home": "mailmm — на главную",
+        "navigation": "Основная навигация",
+        "mail": "Почта",
+        "about": "О сервисе",
+        "help": "Помощь",
+        "panel": "Вернуться в панель",
+        "openMenu": "Открыть меню",
+        "closeMenu": "Закрыть меню",
+        "openMail": "Открыть почту",
+        "support": "Остались вопросы?",
+        "contact": "Написать в Telegram",
+        "noscript": "Включите JavaScript, чтобы получить адрес и открыть входящие письма."
+    },
+    "en": {
+        "skip": "Skip to content",
+        "home": "mailmm home",
+        "navigation": "Main navigation",
+        "mail": "Mail",
+        "about": "About",
+        "help": "Help",
+        "panel": "Back to panel",
+        "openMenu": "Open menu",
+        "closeMenu": "Close menu",
+        "openMail": "Open inbox",
+        "support": "Still have questions?",
+        "contact": "Contact us on Telegram",
+        "noscript": "Enable JavaScript to get an address and open your inbox."
+    }
+}
