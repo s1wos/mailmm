@@ -16,7 +16,7 @@ import Settings from './Settings.vue'
 import TemporaryMailboxes from './TemporaryMailboxes.vue'
 import PanelIcon from './PanelIcon.vue'
 import PanelNav from './PanelNav.vue'
-import { panelDomainsKey } from './domainVisibility'
+import { panelDomainsKey, useDomainPreference } from './domainVisibility'
 import { PanelHttpError, panelRequest, setPanelUser } from './http'
 import { clearForwardDrafts } from './forwarding'
 import { useArchiveSearch } from './useArchiveSearch'
@@ -39,7 +39,7 @@ watch(page, data => {
         ? data.mailbox_id : undefined
 }, { flush: 'sync' })
 const user = shallowRef<PanelUser | null>(null)
-const domainsVisible = ref(false)
+const domainsVisible = useDomainPreference(user)
 provide(panelDomainsKey, domainsVisible)
 const tabCache = new Map<string, { data: PanelPageData, fetchedAt: number }>()
 const tabFreshnessMs = 60_000
@@ -119,7 +119,6 @@ function sameAccount(a: PanelUser | null, b: PanelUser | null) {
 }
 
 function resetAccount() {
-    domainsVisible.value = false
     archiveSearch.restore()
     checkAfterLoad = false
     clearTimeout(expiryTimer)

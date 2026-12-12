@@ -3,10 +3,11 @@ import { login, test } from './stack.mjs'
 
 test.use({ channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
 
+const unfiltered = element => [element, ...element.querySelectorAll('*')].every(el => getComputedStyle(el).filter === 'none')
+
 test('language persists across public pages and only unissued domain choices are masked', async ({ page, stack }) => {
     await page.goto(stack.url)
     const address = page.locator('.address-copy')
-    const unfiltered = button => [button, ...button.querySelectorAll('*')].every(el => getComputedStyle(el).filter === 'none')
     await expect(address).toHaveText(/@/)
     const original = await address.textContent()
     await expect(address).toHaveAccessibleName('Скопировать адрес ' + original)
@@ -45,6 +46,11 @@ test('language persists across public pages and only unissued domain choices are
     await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Learn how to receive email/)
     await page.getByRole('link', { name: 'Mail', exact: true }).click()
     await expect(address).toHaveText(rotated)
+    await page.goto(stack.url + '/admin/login')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
+    await page.getByRole('link', { name: 'К почте' }).click()
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+    await expect(address).toHaveAccessibleName('Copy address ' + rotated)
     await page.getByRole('button', { name: 'Переключить на русский' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
     await expect(page.getByRole('heading', { name: /^Входящие/ })).toBeVisible()
@@ -114,9 +120,14 @@ test('admin can check a test recipient in the archive without issuing a mailbox'
     await expect(page.getByText('Для этого адреса писем пока нет')).toBeVisible()
 })
 
-test('panel domains start hidden and switching visibility preserves the selected domain', async ({ page, stack }) => {
+test('panel domain visibility persists across reloads and sections without changing the selection', async ({ page, stack }) => {
+    const recipient = 'reader@example.test'
+    stack.sql(`INSERT INTO messages (recipient, "from", subject, received_at)
+        VALUES (:'recipient', 'sender@example.test', 'Recent message', now())`, ['-v', 'recipient=' + recipient])
     await login(page, stack.url, stack.admin)
-    await page.goto(stack.url + '/admin/mailboxes')
+    const recent = page.getByRole('region', { name: 'Последние письма' }).locator('.recipient-cell')
+    await expect(recent.locator('.masked-domain')).toHaveCSS('filter', /^blur\(/)
+    await page.getByRole('link', { name: 'Ящики', exact: true }).click()
     const identity = page.locator('.identity')
     const selected = page.locator('#mailbox-domain')
     await expect(selected).toBeVisible()
@@ -127,14 +138,26 @@ test('panel domains start hidden and switching visibility preserves the selected
     await page.getByRole('button', { name: 'Показать названия' }).click()
     await expect(identity).toHaveAttribute('title', stack.admin.email)
     await expect(selected.locator('option:checked')).toHaveText(domain)
+    await page.reload()
+    await expect(selected.locator('option:checked')).toHaveText(domain)
+    await expect(page.getByRole('button', { name: 'Скрыть домены', exact: true })).toBeVisible()
     await page.setViewportSize({ width: 320, height: 640 })
     await page.locator('.mobile-menu summary').click()
     await page.getByRole('button', { name: 'Скрыть домены', exact: true }).click()
     await expect(selected.locator('option:checked')).toHaveText('Домен 1')
     await expect(selected).toHaveValue(domain)
-    await page.getByRole('button', { name: 'Показать домены', exact: true }).click()
     await page.reload()
     await expect(selected.locator('option:checked')).toHaveText('Домен 1')
+    await page.locator('.mobile-menu summary').click()
+    await page.getByRole('button', { name: 'Показать домены', exact: true }).click()
+    await expect(selected.locator('option:checked')).toHaveText(domain)
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click()
+    await expect(recent).toHaveAttribute('title', recipient)
+    await page.reload()
+    await expect(recent).toBeVisible()
+    await expect(recent).toHaveText(recipient)
+    await expect(recent).toHaveAttribute('title', recipient)
+    expect(await recent.evaluate(unfiltered)).toBe(true)
 })
 
 test('a failed change restores the domain policy without touching issuance or a neighbouring draft', async ({ page, stack }) => {

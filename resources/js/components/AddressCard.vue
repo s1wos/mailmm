@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { AtSign, Check, Clock3, Copy, Forward, Infinity as InfinityIcon, Repeat2, Search, X } from '@lucide/vue'
+import { AtSign, Check, ChevronDown, Clock3, Copy, Forward, Infinity as InfinityIcon, Repeat2, Search, X } from '@lucide/vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { addressText as labels } from '../i18n/address'
 import { locale } from '../locale'
@@ -202,6 +202,7 @@ async function confirmRotation() {
                         {{ labels.domain }} {{ index + 1 }}
                     </option>
                 </select>
+                <ChevronDown aria-hidden="true" />
             </div>
             <div class="address-field">
                 <label for="address-format">{{ labels.nameFormat }}</label>
@@ -210,6 +211,7 @@ async function confirmRotation() {
                         {{ item === 'words' ? labels.words : labels.random }}
                     </option>
                 </select>
+                <ChevronDown aria-hidden="true" />
             </div>
             <p v-if="format === 'words'" class="address-example">{{ labels.example }} — <bdi>mint.fox@inbox.test</bdi></p>
             <p v-if="choiceError" role="alert">{{ choiceError }}</p>
@@ -237,14 +239,52 @@ async function confirmRotation() {
 .copy-check { opacity: 0; stroke-dasharray: 24; stroke-dashoffset: -24; }
 .copied .copy-pages { opacity: 0; transform: scale(.7); }
 .copied .copy-check { opacity: 1; stroke-dashoffset: 0; }
-.modal { --action-spacing: 20px; padding-bottom: var(--action-spacing); }
-.address-field { display: grid; gap: 6px; margin-bottom: 14px; font-size: 14px; font-weight: 600; }
+.modal { --action-spacing: 28px; padding-bottom: var(--action-spacing); }
+.address-field { display: grid; gap: 6px; margin-bottom: 22px; font-size: 14px; font-weight: 600; }
 .domain-loading { margin-inline-start: .5em; color: var(--mm-muted); font-weight: 400; }
+.address-field select, .address-field > svg { grid-area: 2 / 1; }
 .address-field select {
-    width: 100%; min-width: 0; padding: 9px 10px; font: inherit; font-weight: 400; color: var(--mm-ink);
-    background: var(--mm-surface); border: 1px solid var(--mm-line); border-radius: 9px;
+    appearance: none; width: 100%; min-width: 0; height: 40px; padding-block: 0; padding-inline: 12px 38px;
+    align-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent;
+    font: inherit; font-weight: 400; color: var(--mm-ink); background: var(--mm-surface);
+    border: 1px solid color-mix(in srgb, var(--mm-muted) 68%, var(--mm-surface)); border-radius: 10px;
 }
-.address-field select:focus-visible { border-color: var(--mm-focus); }
+.address-field > svg {
+    place-self: center end; margin-inline-end: 12px; pointer-events: none;
+    width: 16px; height: 16px; stroke-width: 2.25; color: var(--mm-muted);
+}
+.address-field select:disabled { cursor: default; background: var(--mm-canvas); border-color: var(--mm-line); color: var(--mm-muted); }
+.address-field select:disabled + svg { opacity: .52; }
+@media (hover: hover) {
+    .address-field select:enabled:hover { border-color: var(--mm-primary); }
+}
+.address-field select:focus-visible { outline: 2px solid var(--mm-focus); outline-offset: -2px; }
+.address-field select:open { border-color: var(--mm-primary); }
+.address-field select:open + svg { color: var(--mm-primary); transform: rotate(180deg); }
+@supports (appearance: base-select) and selector(select::picker(select)) {
+    .address-field select, .address-field select::picker(select) { appearance: base-select; }
+    .address-field select::picker-icon { display: none; }
+    .address-field select::picker(select) {
+        position-try-order: normal; margin-block: 6px; padding: 4px; max-height: min(16rem, 40dvh); overscroll-behavior: contain;
+        border: 1px solid transparent; border-radius: 12px; background: var(--mm-surface); color: var(--mm-ink);
+        box-shadow: 0 0 0 1px oklch(0 0 0 / .06), 0 2px 4px #2521420a, 0 8px 24px #2521421a;
+    }
+    .address-field option {
+        min-height: 30px; padding: 5px 8px; border-radius: 7px; background: transparent; cursor: pointer;
+    }
+    .address-field option::checkmark { order: 1; margin-inline-start: auto; }
+    @media (hover: hover) {
+        .address-field option:hover { background: var(--mm-canvas); }
+    }
+    .address-field option:checked { color: var(--mm-focus); background: var(--mm-primary-soft); font-weight: 600; }
+    .address-field option:focus-visible:not(:checked) { outline: 2px solid var(--mm-focus); outline-offset: -2px; }
+}
+@media (any-pointer: coarse) {
+    .modal { --action-spacing: 36px; }
+    .address-field { margin-bottom: 28px; }
+    .address-field select { height: 44px; }
+    .address-field option { min-height: 36px; }
+}
 .address-example { overflow-wrap: anywhere; }
 .modal-actions { margin-top: var(--action-spacing); }
 .modal-actions .btn:is(:hover, :active) { transform: none; }

@@ -1103,6 +1103,41 @@ test('rechecking a historical journal page removes it when the same account has 
     assert.doesNotMatch(await panel.html(), /Archived diagnostics/)
 })
 
+test('restoring the panel remembers the domain choice only for the account that made it', async t => {
+    const panel = await openPanel(t, '/admin')
+    const saved = new Map<string, string>()
+    Object.assign(window, { localStorage: {
+        getItem: (key: string) => saved.get(key) ?? null,
+        setItem: (key: string, value: string) => saved.set(key, value),
+        removeItem: (key: string) => saved.delete(key),
+    } })
+    async function restore(user: PanelUser) {
+        panel.dispatch(new Event('pagehide'))
+        assert.equal(panel.domainsVisible.value, false)
+        panel.dispatch(Object.assign(new Event('pageshow'), { persisted: true }))
+        await panel.respond('/admin', archive(user))
+        return panel.domainsVisible.value
+    }
+
+    await panel.respond('/admin', archive(owner))
+    panel.domainsVisible.value = true
+    assert.equal(await restore({ ...owner, id: 3 }), false)
+    assert.equal(await restore(owner), true)
+    panel.domainsVisible.value = false
+    assert.equal(await restore(owner), false)
+})
+
+test('domain visibility still works in the current panel when storage is blocked', async t => {
+    const panel = await openPanel(t, archivePath)
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Blocked', 'SecurityError') } })
+    await panel.respond(archivePath, archive(admin))
+    assert.equal(panel.domainsVisible.value, false)
+    panel.domainsVisible.value = true
+    assert.equal(panel.domainsVisible.value, true)
+    panel.domainsVisible.value = false
+    assert.equal(panel.domainsVisible.value, false)
+})
+
 test('focus during a page load checks the account before showing the pending credentials', async t => {
     const panel = await openPanel(t, '/admin/archive')
     await panel.respond('/admin/archive', archive(admin))
