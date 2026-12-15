@@ -284,16 +284,14 @@ final class PanelArchivePage
         try {
             $contents = Crypt::decryptString(strtr($cursor, '-_', '+/'));
             $boundary = strrpos($contents, "\n");
-            if ($boundary !== false) {
-                $payload = json_decode(substr($contents, $boundary + 1), true, flags: JSON_THROW_ON_ERROR);
-                if (is_array($payload)) {
-                    return ['scope' => substr($contents, 0, $boundary + 1)] + $payload;
-                }
+            if ($boundary === false) {
+                return null;
             }
+            $payload = json_decode(substr($contents, $boundary + 1), true, flags: JSON_THROW_ON_ERROR);
         } catch (DecryptException|JsonException) {
             return null;
         }
 
-        return null;
+        return is_array($payload) ? ['scope' => substr($contents, 0, $boundary + 1)] + $payload : null;
     }
 }

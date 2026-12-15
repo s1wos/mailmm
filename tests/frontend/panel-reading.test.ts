@@ -82,23 +82,20 @@ test('the mailbox owner sees their own inbox without the administrator search or
     assert.doesNotMatch(html, /Поиск по теме или получателю|recipient-cell|Без ящика|В ящики/)
 })
 
-test('refreshing the same owner inbox preserves an unsubmitted search', async () => {
+test('refreshing the same owner inbox preserves an unsubmitted search', async t => {
     const archive = await loadComponent('/resources/js/panel/Archive.vue')
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin', component: archive }] })
     await router.push('/admin')
     const props = reactive({ page: { user: owner, q: '', folder: 'inbox' } })
     const form = mountSsrComponent<{ filter: Ref<string> }>(archive, props, router)
-    try {
-        form.state.filter.value = 'черновик'
-        props.page = { ...props.page }
-        await nextTick()
-        assert.equal(form.state.filter.value, 'черновик')
-        props.page = { ...props.page, q: 'другой запрос' }
-        await nextTick()
-        assert.equal(form.state.filter.value, 'другой запрос')
-    } finally {
-        form.unmount()
-    }
+    t.after(form.unmount)
+    form.state.filter.value = 'черновик'
+    props.page = { ...props.page }
+    await nextTick()
+    assert.equal(form.state.filter.value, 'черновик')
+    props.page = { ...props.page, q: 'другой запрос' }
+    await nextTick()
+    assert.equal(form.state.filter.value, 'другой запрос')
 })
 
 test('owner results link to exact search pages and show the sender name with the address', async () => {

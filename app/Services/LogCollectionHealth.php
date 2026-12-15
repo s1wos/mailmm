@@ -15,8 +15,9 @@ class LogCollectionHealth
     {
         $previous = Cache::get(self::KEY, []);
         $now = now();
+        $paths = array_keys($checks);
         foreach (self::SERVICES as $service) {
-            if (! collect(array_keys($checks))->contains(fn ($path) => str_starts_with($path, $service.'/'))) {
+            if (! array_any($paths, fn ($path) => str_starts_with($path, $service.'/'))) {
                 $checks[$service.'/1'] = false;
             }
         }

@@ -118,6 +118,7 @@ class ContainerErrorStreams
         } finally {
             $body->close();
         }
+
         return true;
     }
 

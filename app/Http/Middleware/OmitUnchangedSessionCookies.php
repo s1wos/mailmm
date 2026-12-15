@@ -41,13 +41,15 @@ class OmitUnchangedSessionCookies
             if (! $same) {
                 // A new login or logout takes precedence until all older renewals have expired.
                 $response->headers->setCookie($cookie->withExpires($expires));
-            } else {
-                $renewal = $name.'_active_'.$expires;
-                if ($request->cookie($renewal) !== $cookie->getValue()) {
-                    $response->headers->setCookie(new Cookie($renewal, $cookie->getValue(), $expires, $cookie->getPath(),
-                        $cookie->getDomain(), $cookie->isSecure(), $cookie->isHttpOnly(), $cookie->isRaw(),
-                        $cookie->getSameSite(), $cookie->isPartitioned()));
-                }
+
+                continue;
+            }
+
+            $renewal = $name.'_active_'.$expires;
+            if ($request->cookie($renewal) !== $cookie->getValue()) {
+                $response->headers->setCookie(new Cookie($renewal, $cookie->getValue(), $expires, $cookie->getPath(),
+                    $cookie->getDomain(), $cookie->isSecure(), $cookie->isHttpOnly(), $cookie->isRaw(),
+                    $cookie->getSameSite(), $cookie->isPartitioned()));
             }
         }
 
@@ -62,12 +64,14 @@ class OmitUnchangedSessionCookies
         $prefix = $name.'_active_';
         $latest = now()->timestamp;
         foreach ($request->cookies as $key => $value) {
-            if (is_string($value) && str_starts_with($key, $prefix)) {
-                $expiry = substr($key, strlen($prefix));
-                if (ctype_digit($expiry) && (int) $expiry > $latest) {
-                    $latest = (int) $expiry;
-                    $request->cookies->set($name, $value);
-                }
+            if (! is_string($value) || ! str_starts_with($key, $prefix)) {
+                continue;
+            }
+
+            $expiry = substr($key, strlen($prefix));
+            if (ctype_digit($expiry) && (int) $expiry > $latest) {
+                $latest = (int) $expiry;
+                $request->cookies->set($name, $value);
             }
         }
     }

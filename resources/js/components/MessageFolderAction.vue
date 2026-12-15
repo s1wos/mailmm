@@ -50,14 +50,12 @@ async function submit() {
     let failed = false
     try {
         if (!needsRefresh.value) {
-            try {
-                await panelRequestWithTimeout('/api/messages/' + props.id + '/trash', {
-                    method: original === 'inbox' ? 'PUT' : 'DELETE',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ expected_reset_revision: props.revision }),
-                    signal: lifetime.signal,
-                }, 15_000)
-            } catch { failed = true }
+            await panelRequestWithTimeout('/api/messages/' + props.id + '/trash', {
+                method: original === 'inbox' ? 'PUT' : 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ expected_reset_revision: props.revision }),
+                signal: lifetime.signal,
+            }, 15_000).catch(() => { failed = true })
         }
         if (lifetime.signal.aborted) return
         needsRefresh.value = !await props.refresh().catch(() => false)

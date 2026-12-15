@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\PanelArchivePage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class PanelSearchTest extends TestCase
@@ -36,6 +37,22 @@ class PanelSearchTest extends TestCase
         return $box->messages()->create($fields + [
             'from' => 'sender@example.org', 'recipient' => $box->email, 'received_at' => now(),
         ]);
+    }
+
+    private function getJsonWithoutCount(string $url): TestResponse
+    {
+        DB::enableQueryLog();
+        try {
+            $response = $this->getJson($url);
+            foreach (DB::getQueryLog() as $query) {
+                $this->assertDoesNotMatchRegularExpression('/\bcount\s*\(/i', $query['query']);
+            }
+
+            return $response;
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
     }
 
     public function test_out_of_range_pages_return_the_last_page_link_with_and_without_a_cached_total(): void
@@ -138,16 +155,7 @@ class PanelSearchTest extends TestCase
         foreach ([[$this->owner, '/admin?q=receipt'], [$admin, '/admin/archive?search=receipt']] as [$user, $url]) {
             $this->actingAs($user)->getJson($url)->assertJsonPath('messages.total', 51);
             $this->letter(['subject' => 'Newsletter']);
-            DB::enableQueryLog();
-            try {
-                $this->getJson($url)->assertOk()->assertJsonCount(25, 'messages.data')->assertJsonPath('messages.total', 51);
-                foreach (DB::getQueryLog() as $query) {
-                    $this->assertDoesNotMatchRegularExpression('/\bcount\s*\(/i', $query['query']);
-                }
-            } finally {
-                DB::disableQueryLog();
-                DB::flushQueryLog();
-            }
+            $this->getJsonWithoutCount($url)->assertOk()->assertJsonCount(25, 'messages.data')->assertJsonPath('messages.total', 51);
         }
         $this->letter(['subject' => 'Receipt']);
         DB::enableQueryLog();
@@ -170,17 +178,8 @@ class PanelSearchTest extends TestCase
     {
         $this->letter(['subject' => 'Receipt', 'received_at' => now()->subDays(2)]);
         $this->letter(['subject' => 'Receipt']);
-        DB::enableQueryLog();
-        try {
-            $this->getJson('/admin?q=receipt')->assertOk()->assertJsonPath('messages.total', 2)
-                ->assertJsonPath('nextExpiryAt', null);
-            foreach (DB::getQueryLog() as $query) {
-                $this->assertDoesNotMatchRegularExpression('/\bcount\s*\(/i', $query['query']);
-            }
-        } finally {
-            DB::disableQueryLog();
-            DB::flushQueryLog();
-        }
+        $this->getJsonWithoutCount('/admin?q=receipt')->assertOk()->assertJsonPath('messages.total', 2)
+            ->assertJsonPath('nextExpiryAt', null);
     }
 
     public function test_edit_or_delete_outside_the_cursor_window_refreshes_the_archive_total(): void
@@ -241,16 +240,7 @@ class PanelSearchTest extends TestCase
         $this->getJson('/admin/archive')->assertJsonPath('messages.total', 26);
         $this->artisan('mail:prune')->assertSuccessful();
         self::assertSame(26, Message::count());
-        DB::enableQueryLog();
-        try {
-            $this->getJson('/admin/archive')->assertJsonPath('messages.total', 26);
-            foreach (DB::getQueryLog() as $query) {
-                $this->assertDoesNotMatchRegularExpression('/\bcount\s*\(/i', $query['query']);
-            }
-        } finally {
-            DB::disableQueryLog();
-            DB::flushQueryLog();
-        }
+        $this->getJsonWithoutCount('/admin/archive')->assertJsonPath('messages.total', 26);
     }
 
     public function test_pending_delivery_does_not_change_an_existing_search_snapshot(): void

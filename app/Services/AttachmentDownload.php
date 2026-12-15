@@ -31,6 +31,7 @@ class AttachmentDownload
         if ($request->isMethod('HEAD')) {
             return $response;
         }
+
         return MailboxActionLimit::run($request, 'attachment', fn () => $response, $message->id.'/'.$index);
     }
 }

@@ -88,7 +88,7 @@ class ForwardingMimeTest extends TestCase
     public function test_manual_drops_only_the_dkim_signature_that_copies_private_metadata(string $copy): void
     {
         $safe = "DKIM-Signature: v=1; d=example.org; s=public;\r\n z=From:Shop=20<shop@example.org>|Subject:Receipt; b=abc";
-        $unsafe = "DKIM-Signature: v=1; d=example.org; s=private;\r\n z=Subject:Receipt|".$copy."; b=def";
+        $unsafe = "DKIM-Signature: v=1; d=example.org; s=private;\r\n z=Subject:Receipt|".$copy.'; b=def';
         $raw = $safe."\r\n".$unsafe."\r\n".$this->original();
         $out = ForwardingMime::manual($raw, self::ID, 'mx.test; none')->toString();
         $this->assertStringNotContainsString('secret@private.test', $out);

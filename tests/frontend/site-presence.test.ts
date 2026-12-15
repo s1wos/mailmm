@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { trackSitePresence } from '../../resources/js/sitePresence.ts'
 
-test('a tab joins only while visible and leaves on pagehide and unmount', t => {
-    const doc = Object.assign(new EventTarget(), { hidden: true })
+function mockBrowser(t: TestContext, state: { hidden: boolean, cookie?: string }) {
+    const doc = Object.assign(new EventTarget(), state)
     const browser = new EventTarget()
     Object.assign(globalThis, { document: doc, window: browser })
     t.after(() => {
         Reflect.deleteProperty(globalThis, 'document')
         Reflect.deleteProperty(globalThis, 'window')
     })
+    return { doc, browser }
+}
+
+test('a tab joins only while visible and leaves on pagehide and unmount', t => {
+    const { doc, browser } = mockBrowser(t, { hidden: true })
     const subscriptions = new Set<string>()
     const connection = {
         private(name: string) {
@@ -41,11 +46,7 @@ test('a tab joins only while visible and leaves on pagehide and unmount', t => {
 })
 
 test('an already open tab rejoins the identity shared by the browser after its cookie changes', async t => {
-    Object.assign(globalThis, { document: Object.assign(new EventTarget(), { hidden: false, cookie: 'XSRF-TOKEN=test' }), window: new EventTarget() })
-    t.after(() => {
-        Reflect.deleteProperty(globalThis, 'document')
-        Reflect.deleteProperty(globalThis, 'window')
-    })
+    mockBrowser(t, { hidden: false, cookie: 'XSRF-TOKEN=test' })
     const initial = 'site-visitor.' + '1'.repeat(32)
     const current = 'site-visitor.' + '2'.repeat(32)
     t.mock.method(globalThis, 'fetch', async () => Response.json({ visitorChannel: current }, { status: 403 }))
@@ -70,11 +71,7 @@ test('an already open tab rejoins the identity shared by the browser after its c
 })
 
 test('two visible first visits that each joined successfully converge on the last visitor cookie', async t => {
-    Object.assign(globalThis, { document: Object.assign(new EventTarget(), { hidden: false, cookie: 'XSRF-TOKEN=test' }), window: new EventTarget() })
-    t.after(() => {
-        Reflect.deleteProperty(globalThis, 'document')
-        Reflect.deleteProperty(globalThis, 'window')
-    })
+    mockBrowser(t, { hidden: false, cookie: 'XSRF-TOKEN=test' })
     const first = 'site-visitor.' + '1'.repeat(32)
     const second = 'site-visitor.' + '2'.repeat(32)
     let cookie = first

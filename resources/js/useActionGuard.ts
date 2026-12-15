@@ -60,20 +60,22 @@ export function useNavigationGuard(isAdmin: () => boolean, onNavigate?: (url: UR
         const control = event.target instanceof Element ? event.target.closest('a[href],summary') : null
         if (!control) return
         let key: string
-        let interval = 300
+        let panelLink = false
         if (control instanceof HTMLAnchorElement) {
             if (control.hasAttribute('download')) return
             key = control.href
-            if (control.pathname.startsWith('/admin')) interval = 1000
+            panelLink = control.pathname.startsWith('/admin')
         } else {
             let id = summaries.get(control)
             if (id === undefined) summaries.set(control, id = ++nextId)
             key = 'summary:' + id + ':' + (control.parentElement as HTMLDetailsElement).open
         }
-        if (interval === 300 && key !== lastLocal) local.reset()
-        if (interval === 300) lastLocal = key
-        const active = interval === 300 ? local : guard
-        if (!active.run(key, interval, () => true)) {
+        if (!panelLink && key !== lastLocal) {
+            local.reset()
+            lastLocal = key
+        }
+        const active = panelLink ? guard : local
+        if (!active.run(key, panelLink ? 1000 : 300, () => true)) {
             event.preventDefault()
             event.stopPropagation()
         } else if (control instanceof HTMLAnchorElement && !control.target) {

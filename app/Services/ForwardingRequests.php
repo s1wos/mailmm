@@ -98,8 +98,8 @@ final class ForwardingRequests
     public static function automatic(Message $message, ?string $skipReason = null, ?Email $lockedMailbox = null): bool
     {
         $since = self::automaticSince();
-        if ($since === null || $message->is_pending || ! $message->hasOriginal() || ! $message->email_id ||
-            $message->received_at->lt($since) || $message->expiry()?->lte(now())) {
+        if ($since === null || ! $message->hasOriginal() || ! $message->email_id
+            || $message->received_at->lt($since) || $message->expiry()?->lte(now())) {
             return false;
         }
         $email = $lockedMailbox ?? Email::activePermanent()->whereKey($message->email_id)->lockForUpdate()->first();

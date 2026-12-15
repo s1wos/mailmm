@@ -237,31 +237,8 @@ class PanelController extends Controller
 
     private function messageData(PanelMessageRequest $request, Message $letter): array
     {
-        $admin = $request->user()->is_admin;
-        $overview = $admin && $request->query('from') === 'overview';
-        $activeSection = $admin && ! $overview ? 'panel.archive' : 'panel.index';
-        $parameters = [];
-        $state = PanelMessages::folderState($request->user(), $letter->id);
-        if (! $admin && $request->validated('folder') === 'trash') {
-            $parameters['folder'] = 'trash';
-        } elseif (isset($state['mailbox_id']) && config('mailbox.search_enabled') && ($search = trim($request->validated('q') ?? '')) !== '') {
-            $parameters['q'] = $search;
-        }
-        $recipient = $request->validated('recipient');
-        if ($admin && ! $overview && $recipient !== null && $recipient !== '') {
-            $parameters['recipient'] = $recipient;
-        } elseif ($admin && ! $overview && $request->validated('search') !== null) {
-            $parameters['search'] = $request->validated('search');
-        }
-        if ($admin && ! $overview && $request->validated('delivery') !== null) {
-            $parameters['delivery'] = $request->validated('delivery');
-        }
-        if (! $overview && $request->integer('page') > 1) {
-            $parameters['page'] = $request->integer('page');
-        }
-        if (! $overview && $request->validated('cursor') !== null) {
-            $parameters['cursor'] = $request->validated('cursor');
-        }
+        $user = $request->user();
+        $state = PanelMessages::folderState($user, $letter->id);
         $attachments = [];
         foreach ($letter->attachments ?? [] as $index => $file) {
             $attachments[] = ['filename' => $file['filename'], 'url' => route('panel.attachment', [$letter->id, $index], false)];
@@ -275,10 +252,44 @@ class PanelController extends Controller
                 'attachments' => $attachments,
                 'forwarding' => ForwardingRequests::availability($letter),
             ],
-            'forwards' => MailForward::where('message_id', $letter->id)->visibleTo($request->user())
+            'forwards' => MailForward::where('message_id', $letter->id)->visibleTo($user)
                 ->latest()->latest('id')->limit(10)->get()->map(fn (MailForward $forward) => $forward->panelData()),
-            'backUrl' => route($activeSection, $parameters, false),
+            'backUrl' => $this->messageBackUrl($request, isset($state['mailbox_id'])),
         ];
+    }
+
+    private function messageBackUrl(PanelMessageRequest $request, bool $hasMailbox): string
+    {
+        $admin = $request->user()->is_admin;
+        if ($admin && $request->query('from') === 'overview') {
+            return route('panel.index', absolute: false);
+        }
+
+        $filters = $request->validated();
+        $parameters = [];
+        if ($admin) {
+            if (($filters['recipient'] ?? '') !== '') {
+                $parameters['recipient'] = $filters['recipient'];
+            } elseif (isset($filters['search'])) {
+                $parameters['search'] = $filters['search'];
+            }
+            if (isset($filters['delivery'])) {
+                $parameters['delivery'] = $filters['delivery'];
+            }
+        } elseif (($filters['folder'] ?? null) === 'trash') {
+            $parameters['folder'] = 'trash';
+        } elseif ($hasMailbox && config('mailbox.search_enabled') && ($search = trim($filters['q'] ?? '')) !== '') {
+            $parameters['q'] = $search;
+        }
+        $page = $request->integer('page');
+        if ($page > 1) {
+            $parameters['page'] = $page;
+        }
+        if (isset($filters['cursor'])) {
+            $parameters['cursor'] = $filters['cursor'];
+        }
+
+        return route($admin ? 'panel.archive' : 'panel.index', $parameters, false);
     }
 
     public function attachment(Request $request, int $message, int $index, AttachmentDownload $download): Response

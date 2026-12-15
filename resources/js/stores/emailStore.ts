@@ -269,6 +269,10 @@ export const useEmailStore = defineStore('email', () => {
         detailFailure.value = null
     }
 
+    function closeMissingMessage() {
+        if (!messages.value.some(row => row.id === selectedId.value)) closeMessage()
+    }
+
     async function openMessage(id: number) {
         const box = mailbox.value?.id
         if (!box || !messages.value.some(message => message.id === id)) return
@@ -436,7 +440,7 @@ export const useEmailStore = defineStore('email', () => {
             } else if (inboxSnapshot && boundary && messageExpiry(boundary) <= now) {
                 nextCursor.value = null
             }
-            if (!messages.value.some(message => message.id === selectedId.value)) closeMessage()
+            closeMissingMessage()
         }
         if (!mailbox.value?.expires_at || Date.parse(mailbox.value.expires_at) > now) return false
         resetSession()
@@ -466,7 +470,7 @@ export const useEmailStore = defineStore('email', () => {
         messages.value = [...merged.values()].filter(row => messageExpiry(row) > now).sort(compareReceived)
         if (boundary && messageExpiry(boundary) <= now) nextCursor.value = null
         inboxSnapshot = snapshot
-        if (!messages.value.some(row => row.id === selectedId.value)) closeMessage()
+        closeMissingMessage()
     }
 
     async function applyPages(
@@ -497,7 +501,7 @@ export const useEmailStore = defineStore('email', () => {
         nextCursor.value = next
         inboxSnapshot = snapshot
         expiryRecoveryBoundary = null
-        if (!messages.value.some(message => message.id === selectedId.value)) closeMessage()
+        closeMissingMessage()
         return true
     }
 

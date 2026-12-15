@@ -37,16 +37,18 @@ class PruneMailboxQuota extends Command
         $namespaces[$content][] = ContainerErrorStreams::POSITION_CACHE_PREFIX;
         foreach ($namespaces as $name => $prefixes) {
             $store = Cache::store($name)->getStore();
-            if ($store instanceof DatabaseStore) {
-                $store->getConnection()->table(config("cache.stores.$name.table"))
-                    ->where('expiration', '<=', now()->timestamp)
-                    ->where(function ($query) use ($store, $prefixes) {
-                        foreach ($prefixes as $namespace) {
-                            $prefix = $store->getPrefix().$namespace;
-                            $query->orWhereRaw('substr(key, 1, ?) = ?', [mb_strlen($prefix), $prefix]);
-                        }
-                    })->delete();
+            if (! $store instanceof DatabaseStore) {
+                continue;
             }
+
+            $store->getConnection()->table(config("cache.stores.$name.table"))
+                ->where('expiration', '<=', now()->timestamp)
+                ->where(function ($query) use ($store, $prefixes) {
+                    foreach ($prefixes as $namespace) {
+                        $prefix = $store->getPrefix().$namespace;
+                        $query->orWhereRaw('substr(key, 1, ?) = ?', [mb_strlen($prefix), $prefix]);
+                    }
+                })->delete();
         }
 
         return self::SUCCESS;

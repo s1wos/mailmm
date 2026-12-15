@@ -113,6 +113,7 @@ final class ForwardingRules
             }
 
             $rule->version++;
+
             return self::issue($rule);
         }, attempts: 3);
     }

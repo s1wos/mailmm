@@ -21,29 +21,7 @@ final class MailImageController
         $letters = $user ? PanelMessages::for($user) : $mailboxes->current($request)?->messages()->retained();
         abort_unless($letters?->whereKey($message)->exists(), 404);
 
-        $digest = hash('sha256', $url);
-        // Fixed slots bound disk use even when senders generate unique tracking URLs.
-        $cache = Cache::store('file');
-        $slot = 'mail-image:'.(hexdec(substr($digest, 0, 2)) % 64);
-        $entry = $cache->get($slot);
-        if (($entry['digest'] ?? null) === $digest) {
-            $image = $entry['image'];
-        } else {
-            try {
-                $image = $cache->lock($slot.':fill', 8)->block(6, function () use ($cache, $slot, $digest, $remote, $url) {
-                    $entry = $cache->get($slot);
-                    if (($entry['digest'] ?? null) === $digest) {
-                        return $entry['image'];
-                    }
-                    $image = $remote->fetch($url);
-                    $cache->put($slot, ['digest' => $digest, 'image' => $image], $image === null ? 60 : 86400);
-
-                    return $image;
-                });
-            } catch (LockTimeoutException) {
-                abort(503, headers: ['Retry-After' => '1']);
-            }
-        }
+        $image = $this->cachedImage($url, $remote);
         abort_if($image === null, 404);
 
         return response($image['bytes'], 200, [
@@ -54,5 +32,33 @@ final class MailImageController
             'Referrer-Policy' => 'no-referrer',
             'Cache-Control' => 'private, no-store',
         ]);
+    }
+
+    private function cachedImage(string $url, RemoteMailImage $remote): ?array
+    {
+        $digest = hash('sha256', $url);
+        // Fixed slots bound disk use even when senders generate unique tracking URLs.
+        $cache = Cache::store('file');
+        $slot = 'mail-image:'.(hexdec(substr($digest, 0, 2)) % 64);
+        $entry = $cache->get($slot);
+        if (($entry['digest'] ?? null) === $digest) {
+            return $entry['image'];
+        }
+
+        try {
+            return $cache->lock($slot.':fill', 8)->block(6, function () use ($cache, $slot, $digest, $remote, $url) {
+                $entry = $cache->get($slot);
+                if (($entry['digest'] ?? null) === $digest) {
+                    return $entry['image'];
+                }
+
+                $image = $remote->fetch($url);
+                $cache->put($slot, ['digest' => $digest, 'image' => $image], $image === null ? 60 : 86400);
+
+                return $image;
+            });
+        } catch (LockTimeoutException) {
+            abort(503, headers: ['Retry-After' => '1']);
+        }
     }
 }

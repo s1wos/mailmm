@@ -63,14 +63,7 @@ class MailSchemaRollbackTest extends TestCase
         Event::listen(MigrationStarted::class, function ($event) use (&$started) {
             $started[] = $event->name;
         });
-        $failure = null;
-        try {
-            Artisan::call($command, $options);
-        } catch (RuntimeException $e) {
-            $failure = $e->getMessage();
-        }
-
-        self::assertStringContainsString('Restore from backup', $failure ?? '');
+        $this->assertThrows(fn () => Artisan::call($command, $options), RuntimeException::class, 'Restore from backup');
         self::assertEquals($history, DB::table('migrations')->orderBy('id')->get()->all());
         self::assertSame([], $started, 'Compatibility must be checked before the first down().');
         $this->assertDatabaseHas('messages', ['id' => $letter] + $mail);
@@ -106,16 +99,13 @@ class MailSchemaRollbackTest extends TestCase
             }
         });
 
-        $failure = null;
-        try {
-            Artisan::call('migrate:rollback', ['--path' => [
+        $this->assertThrows(
+            fn () => Artisan::call('migrate:rollback', ['--path' => [
                 'database/migrations/2026_11_22_000002_create_admin_error_logs.php',
                 'database/migrations/2026_11_22_000001_create_mailbox_issuances.php',
-            ]]);
-        } catch (RuntimeException $e) {
-            $failure = $e->getMessage();
-        }
-        self::assertSame('Interrupted second migration', $failure);
+            ]]),
+            fn (RuntimeException $e) => $e->getMessage() === 'Interrupted second migration',
+        );
         self::assertEquals($history, DB::table('migrations')->orderBy('id')->get()->all());
         $this->assertDatabaseHas('admin_error_logs', ['event_key' => 'preserve']);
     }
@@ -152,12 +142,11 @@ class MailSchemaRollbackTest extends TestCase
 
         $reset = [...$creation, 'request_key' => str_repeat('r', 64), 'parameters_hash' => null, 'encrypted_password' => 'new-secret'];
         DB::table('mailbox_issuances')->insert($reset);
-        try {
-            Artisan::call('migrate:rollback', $path);
-            self::fail('A live password reset receipt must survive a rollback attempt.');
-        } catch (RuntimeException $error) {
-            self::assertStringContainsString('outstanding password reset receipts', $error->getMessage());
-        }
+        $this->assertThrows(
+            fn () => Artisan::call('migrate:rollback', $path),
+            RuntimeException::class,
+            'outstanding password reset receipts',
+        );
         $this->assertDatabaseHas('mailbox_issuances', $reset);
         $this->travel(11)->minutes();
         $this->artisan('migrate:rollback', $path)->assertSuccessful();

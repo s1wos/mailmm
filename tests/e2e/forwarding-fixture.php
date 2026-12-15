@@ -12,6 +12,7 @@ if (PHP_SAPI === 'cli-server') {
     echo json_encode(['action' => 'no action', 'milter' => ['add_headers' => ['Authentication-Results' => [
         ['value' => 'mx.mailmm.test; spf=none; dkim=none; dmarc=none'],
     ]]]]);
+
     return;
 }
 
@@ -37,7 +38,9 @@ while ($stream = stream_socket_accept($server, -1)) {
             while (($line = fgets($stream)) !== false && $line !== ".\r\n") {
                 $raw .= str_starts_with($line, '..') ? substr($line, 1) : $line;
             }
-            if ($line === false) break;
+            if ($line === false) {
+                break;
+            }
             $message = (new MailMimeParser)->parse($raw, false);
             $files = [];
             foreach ($message->getAllParts() as $part) {

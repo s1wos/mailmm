@@ -31,6 +31,7 @@ class CollectContainerErrors extends Command
             if ($sourceId === null) {
                 LogCollectionHealth::discoveryFailed();
             }
+
             return $this->failed('discovery', $error);
         }
 
@@ -54,6 +55,7 @@ class CollectContainerErrors extends Command
         if ($sourceId === null) {
             LogCollectionHealth::record($checks);
         }
+
         return $status;
     }
 
@@ -83,12 +85,13 @@ class CollectContainerErrors extends Command
                                 $process->stop(0.2);
                             }
                         }
-                        if (! $process->isRunning()) {
-                            if (($sources[$id]['exited'] ?? false) && $process->isSuccessful()) {
-                                $drained[$id] = time();
-                            }
-                            unset($children[$id], $readerStates[$id], $missingSince[$id]);
+                        if ($process->isRunning()) {
+                            continue;
                         }
+                        if (($sources[$id]['exited'] ?? false) && $process->isSuccessful()) {
+                            $drained[$id] = time();
+                        }
+                        unset($children[$id], $readerStates[$id], $missingSince[$id]);
                     }
                     foreach ($sources as $id => $source) {
                         if (! $source['exited']) {
@@ -97,17 +100,8 @@ class CollectContainerErrors extends Command
                         if (isset($children[$id]) || time() - ($drained[$id] ?? 0) < 300) {
                             continue;
                         }
-                        $process = new Process([PHP_BINARY, base_path('artisan'), 'logs:collect', '--source='.$id, '--report-progress']);
-                        $process->setTimeout(null)->disableOutput();
                         $state = new ContainerErrorReaderState;
-                        $process->start(function ($type, $output) use ($state) {
-                            if ($type === Process::ERR) {
-                                $this->output->getErrorStyle()->write($output);
-                            } else {
-                                $state->receive($output);
-                            }
-                        });
-                        $children[$id] = $process;
+                        $children[$id] = $this->startReader($id, $state);
                         $readerStates[$id] = $state;
                     }
                     if (time() >= $nextCheck) {
@@ -145,6 +139,21 @@ class CollectContainerErrors extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    private function startReader(string $id, ContainerErrorReaderState $state): Process
+    {
+        $process = new Process([PHP_BINARY, base_path('artisan'), 'logs:collect', '--source='.$id, '--report-progress']);
+        $process->setTimeout(null)->disableOutput();
+        $process->start(function ($type, $output) use ($state) {
+            if ($type === Process::ERR) {
+                $this->output->getErrorStyle()->write($output);
+            } else {
+                $state->receive($output);
+            }
+        });
+
+        return $process;
     }
 
     private function failed(string $source, Throwable $error): int

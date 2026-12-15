@@ -138,7 +138,7 @@ class Message extends Model
 
     private function refreshMimeBody(): void
     {
-        if ($this->mime_body_version >= self::MIME_BODY_VERSION || $this->delivery_key === null || ! $this->hasOriginal()) {
+        if ($this->mime_body_version >= self::MIME_BODY_VERSION) {
             return;
         }
         $original = $this->verifiedOriginal();

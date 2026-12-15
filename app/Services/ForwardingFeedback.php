@@ -73,12 +73,12 @@ final class ForwardingFeedback
                 continue;
             }
             $final = self::reportRecipient($fields, 'Final-Recipient');
+            if ($final === $op->destination && self::isPermanentDestinationFailure($statusCode[1])) {
+                $reason = 'permanent_bounce';
+                break;
+            }
             if ($final === $op->destination || self::reportRecipient($fields, 'Original-Recipient') === $op->destination) {
                 $reason = 'smtp_rejected';
-                if ($final === $op->destination && self::isPermanentDestinationFailure($statusCode[1])) {
-                    $reason = 'permanent_bounce';
-                    break;
-                }
             }
         }
         if ($reason === null) {

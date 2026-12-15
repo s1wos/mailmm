@@ -75,11 +75,12 @@ class ForwardingTransport
         $mime = (new MailMimeParser)->parse($wire, false);
 
         return $mime->getPart(0, static function ($part) {
-            if ($part instanceof IMimePart) {
-                foreach ($part->getRawHeaderIterator() as [, $value]) {
-                    if (preg_match('/[\x80-\xff]/', $value)) {
-                        return true;
-                    }
+            if (! $part instanceof IMimePart) {
+                return false;
+            }
+            foreach ($part->getRawHeaderIterator() as [, $value]) {
+                if (preg_match('/[\x80-\xff]/', $value)) {
+                    return true;
                 }
             }
 

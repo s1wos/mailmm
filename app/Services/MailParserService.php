@@ -105,10 +105,7 @@ class MailParserService
         $type = $container->getContentType();
         $isRelated = $type === self::MULTIPART_RELATED;
         $acceptsInlineFiles = $isRelated || $type === 'multipart/mixed' || $type === 'multipart/parallel';
-        $rootToExclude = null;
-        if ($isRelated) {
-            $rootToExclude = $this->relatedRoot($container);
-        }
+        $rootToExclude = $isRelated ? $this->relatedRoot($container) : null;
 
         foreach ($container->getChildParts() as $part) {
             if ($acceptsInlineFiles && $part !== $rootToExclude && $part->getContentDisposition() === 'inline'
@@ -207,7 +204,7 @@ class MailParserService
         if ($this->hasSeparateFilename($part, $relatedRoot)) {
             return null;
         }
-        if ($type === 'text/html' || $type === 'text/plain') {
+        if (in_array($type, self::TEXT_MIME_TYPES, true)) {
             return $type;
         }
 

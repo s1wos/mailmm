@@ -5,6 +5,7 @@ namespace App\Services;
 final class ContainerErrorReaderState
 {
     private ?bool $ready = null;
+
     private bool $writeCompleted = false;
 
     public function beginProbe(): void

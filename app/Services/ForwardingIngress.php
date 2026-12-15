@@ -12,8 +12,8 @@ class ForwardingIngress
     /** Values come from local Postfix pipe attributes, never from the RFC message headers. */
     public static function context(?string $sender, ?string $ip, ?string $helo): ?array
     {
-        if ($sender === null || ! filter_var($ip, FILTER_VALIDATE_IP) || ! is_string($helo)
-            || $helo === '' || strlen($helo) > 255 || strlen($sender) > 256
+        if ($sender === null || ! filter_var($ip, FILTER_VALIDATE_IP) || ($helo ?? '') === ''
+            || strlen($helo) > 255 || strlen($sender) > 256
             || preg_match('/[\x00-\x1f\x7f]/', $sender.$helo)) {
             return null;
         }
@@ -21,10 +21,16 @@ class ForwardingIngress
         return ['sender' => $sender === '<>' ? '' : $sender, 'ip' => $ip, 'helo' => $helo];
     }
 
-    public static function suppressAutomatic(string $raw): bool
+    private static function unfoldedHeaders(string $raw): string
     {
         $headers = preg_split('/\r?\n\r?\n/', $raw, 2)[0];
-        $headers = preg_replace('/\r?\n[ \t]+/', ' ', $headers);
+
+        return preg_replace('/\r?\n[ \t]+/', ' ', $headers);
+    }
+
+    public static function suppressAutomatic(string $raw): bool
+    {
+        $headers = self::unfoldedHeaders($raw);
 
         return in_array(ForwardingMarker::type($raw), ['auto', 'verification'], true)
             || (bool) preg_match('~^Content-Type:[ \t]*(?:message/(?:global-)?delivery-status\b|multipart/report\b[^\r\n]*\breport-type\s*=\s*"?(?:global-)?delivery-status\b)~im', $headers);
@@ -52,11 +58,8 @@ class ForwardingIngress
         if (! filter_var($authserv, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
             throw new ForwardingCheckFailed('ingress_unavailable');
         }
-        // Never attribute a sender-supplied result to this MX or its ARC sealer.
-        $headers = preg_replace('/\r?\n[ \t]+/', ' ', preg_split('/\r?\n\r?\n/', $canonicalRaw, 2)[0]);
-        // An upstream result may legitimately mention our domain in method properties.
-        // Only the first field element identifies the authority claiming the result.
-        preg_match_all('/^Authentication-Results:([^\r\n]*)/im', $headers, $matches);
+        // Reject headers claiming to come from our MX. Upstream method properties may still mention our domain.
+        preg_match_all('/^Authentication-Results:([^\r\n]*)/im', self::unfoldedHeaders($canonicalRaw), $matches);
         foreach ($matches[1] as $field) {
             // Strip RFC comments, including nested comments and backslash-escaped parentheses.
             $bare = preg_replace('~(\((?:[^()\\\\]++|\\\\.|(?1))*\))~', ' ', $field);

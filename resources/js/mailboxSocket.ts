@@ -38,6 +38,12 @@ type Pending = {
     size: number
 }
 
+function isReply(data: Partial<SocketReply> | null, requestId: string, mailboxId: number): data is SocketReply {
+    return data?.requestId === requestId && data.mailboxId === mailboxId && typeof data.snapshot === 'string'
+        && Number.isFinite(Date.parse(data.serverTime ?? '')) && Number.isFinite(Date.parse(data.grantExpiresAt ?? ''))
+        && typeof data.unchanged === 'boolean' && (data.unchanged || Array.isArray(data.page?.data))
+}
+
 export class MailboxSocket implements InboxSocket {
     readonly mailboxId: number
     active = true
@@ -79,7 +85,8 @@ export class MailboxSocket implements InboxSocket {
 
     receive(event: 'checked' | 'error' | 'chunk', data: Record<string, unknown>) {
         if (!data || typeof data.requestId !== 'string') return
-        const pending = this.pending.get(data.requestId)
+        const { requestId } = data
+        const pending = this.pending.get(requestId)
         if (!pending) return
         if (event === 'error') {
             pending.finish(new SocketError(String(data.code), Number(data.retryAfter) || 0))
@@ -98,22 +105,13 @@ export class MailboxSocket implements InboxSocket {
             pending.chunks.push(content)
             if (pending.chunks.length < total) return
             try {
-                const result = JSON.parse(pending.chunks.join(''))
-                if (result?.requestId !== data.requestId) throw new Error()
-                data = result
+                data = JSON.parse(pending.chunks.join(''))
             } catch {
                 pending.finish(new SocketError('invalid_request'))
                 return
             }
         }
-        const reply = data as unknown as SocketReply
-        if (reply.mailboxId !== this.mailboxId || typeof reply.snapshot !== 'string' ||
-            !Number.isFinite(Date.parse(reply.serverTime)) || !Number.isFinite(Date.parse(reply.grantExpiresAt)) ||
-            typeof reply.unchanged !== 'boolean' || (!reply.unchanged && !Array.isArray(reply.page?.data))) {
-            pending.finish(new SocketError('invalid_request'))
-            return
-        }
-        pending.finish(reply)
+        pending.finish(isReply(data, requestId, this.mailboxId) ? data : new SocketError('invalid_request'))
     }
 
     close() {

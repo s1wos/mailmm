@@ -527,15 +527,16 @@ class MailboxSocketTest extends TestCase
         $this->mock(MailboxSocketPool::class)->shouldReceive('submit')->andReturnUsing(
             function (array $job, Closure $complete) use (&$checkingChange, &$reads, &$checks) {
                 $socket = $job['socket'];
-                if ($job['command'] === 'mailbox.authorize') {
-                    $authorize = fn () => $complete(app(MailboxSocketRead::class)->handle($job));
-                    if ($checkingChange) {
-                        $checks[$socket] = $authorize;
-                    } else {
-                        $authorize();
-                    }
-                } else {
+                if ($job['command'] !== 'mailbox.authorize') {
                     $reads[$socket] = fn () => $complete(['page' => ['data' => [['subject' => 'Private header']]]]);
+
+                    return;
+                }
+                $authorize = fn () => $complete(app(MailboxSocketRead::class)->handle($job));
+                if ($checkingChange) {
+                    $checks[$socket] = $authorize;
+                } else {
+                    $authorize();
                 }
             }
         );

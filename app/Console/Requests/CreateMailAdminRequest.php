@@ -23,7 +23,6 @@ final class CreateMailAdminRequest
         if (! is_string($password) || mb_strlen($password, 'UTF-8') < 12 || strlen($password) > 72) {
             throw ValidationException::withMessages(['password' => self::PASSWORD_ERROR]);
         }
-
     }
 
     public static function validateConfirmation(string $password, mixed $confirmation): void

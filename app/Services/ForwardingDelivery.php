@@ -69,9 +69,8 @@ class ForwardingDelivery
 
             return;
         }
-        $started = $this->withEligible($id, 'preparing', $attempt, function ($locked) {
-            return $locked->update(['status' => 'submitting', 'submitted_at' => now()]);
-        });
+        $started = $this->withEligible($id, 'preparing', $attempt,
+            fn ($locked) => $locked->update(['status' => 'submitting', 'submitted_at' => now()]));
         if (! $started) {
             return;
         }
@@ -158,18 +157,20 @@ class ForwardingDelivery
             if (! $user || (! $user->is_admin && (! $box || $box->owner_user_id !== $user->id))) {
                 throw new ForwardingFailure('access_revoked', 'cancelled');
             }
-        } else {
-            $since = ForwardingRequests::automaticSince();
-            if (! $since || $message->received_at->lt($since)) {
-                throw new ForwardingFailure('mode_disabled', 'cancelled');
-            }
-            if (! $box || ! $rule || $rule->email_id !== $box->id || $rule->status !== 'active' || $rule->version !== $op->rule_version
-                || $rule->destination !== $op->destination || ! $rule->activated_at || $message->received_at->lt($rule->activated_at)) {
-                throw new ForwardingFailure('rule_changed', 'cancelled');
-            }
-            if (! ForwardingRequests::isExternal($op->destination)) {
-                throw new ForwardingFailure('destination_local', 'cancelled');
-            }
+
+            return;
+        }
+
+        $since = ForwardingRequests::automaticSince();
+        if (! $since || $message->received_at->lt($since)) {
+            throw new ForwardingFailure('mode_disabled', 'cancelled');
+        }
+        if (! $box || ! $rule || $rule->email_id !== $box->id || $rule->status !== 'active' || $rule->version !== $op->rule_version
+            || $rule->destination !== $op->destination || ! $rule->activated_at || $message->received_at->lt($rule->activated_at)) {
+            throw new ForwardingFailure('rule_changed', 'cancelled');
+        }
+        if (! ForwardingRequests::isExternal($op->destination)) {
+            throw new ForwardingFailure('destination_local', 'cancelled');
         }
     }
 
