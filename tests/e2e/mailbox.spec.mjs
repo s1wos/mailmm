@@ -1747,6 +1747,42 @@ test('reissuing a mailbox password keeps the expanded row and the creation draft
     await expect(credentials).toHaveCount(0)
 })
 
+test('a lost password reset response never leaves the previous mailbox credentials on screen', async ({ page, stack }) => {
+    await login(page, stack.url, stack.admin)
+    await page.goto(stack.url + '/admin/mailboxes')
+    await page.getByRole('button', { name: 'Создать ящик' }).click()
+    const credentials = page.locator('.credentials')
+    await expect(credentials).toBeVisible()
+    const email = await credentials.locator('code').first().textContent()
+    const row = page.locator('.box-list li').filter({ hasText: email })
+    await row.locator('summary').click()
+    const reset = row.getByRole('button', { name: 'Перевыпустить пароль' })
+
+    // The password can be displayed by either creation or a previous reset.
+    for (const receipt of [page.locator('#create-mailbox .credentials'), row.locator('.credentials')]) {
+        await expect(receipt).toBeVisible()
+        const resume = Promise.withResolvers()
+        await page.route('**/admin/mailboxes/*/password', async route => {
+            const response = await route.fetch()
+            expect(response.status()).toBe(200)
+            await resume.promise
+            await route.abort('connectionreset')
+        }, { times: 1 })
+        try {
+            await reset.click()
+            await expect(reset).toBeDisabled()
+            await expect(credentials).toHaveCount(0)
+        } finally {
+            resume.resolve()
+        }
+        await expect(row.getByRole('alert')).toContainText('Пароль мог измениться')
+        await expect(credentials).toHaveCount(0)
+        await reset.click()
+        await expect(row.locator('.credentials')).toBeVisible()
+        await expect(row.getByRole('alert')).toHaveCount(0)
+    }
+})
+
 test('saving guest issuance keeps the settings page at the form', async ({ page, stack }) => {
     await page.setViewportSize({ width: 1280, height: 500 })
     await login(page, stack.url, stack.admin)

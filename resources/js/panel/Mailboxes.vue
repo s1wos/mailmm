@@ -13,7 +13,7 @@ import { usePanelForm } from './usePanelForm'
 type Credentials = NonNullable<MailboxesPage['credentials']>
 
 const props = defineProps<{ page: MailboxesPage, awaitingPage?: boolean }>()
-const emit = defineEmits<{ navigate: [path: string], credentialsIssued: [credentials: Credentials] }>()
+const emit = defineEmits<{ navigate: [path: string], credentialsIssued: [credentials: Credentials | null] }>()
 const createPath = '/admin/mailboxes'
 const options = ref(props.page.domains)
 const domain = ref(options.value[0]?.domain ?? '')
@@ -60,9 +60,11 @@ function passwordPath(id: number) {
     return '/admin/mailboxes/' + id + '/password'
 }
 
-async function issue(event: SubmitEvent, resetMailboxId?: number) {
-    const result = await submit<{ credentials?: Credentials, redirect?: string }>(event)
-    if (result?.credentials) emit('credentialsIssued', { ...result.credentials, resetMailboxId })
+async function issue(event: SubmitEvent, box?: MailboxesPage['mailboxes']['data'][number]) {
+    if (box && props.page.credentials?.email === box.email) emit('credentialsIssued', null)
+    const result = await submit<{ credentials?: Credentials, redirect?: string }>(event, 'POST',
+        box ? 'Не удалось подтвердить сброс. Пароль мог измениться. Перевыпустите его ещё раз.' : undefined)
+    if (result?.credentials) emit('credentialsIssued', { ...result.credentials, resetMailboxId: box?.id })
     else if (result?.redirect) {
         localPart.value = ''
         emit('navigate', result.redirect)
@@ -83,7 +85,7 @@ async function issue(event: SubmitEvent, resetMailboxId?: number) {
                     </div>
                     <details class="key-options">
                         <summary><PanelIcon name="key-round" />Новый пароль</summary>
-                        <form method="post" :action="passwordPath(box.id)" @submit.prevent="issue($event, box.id)">
+                        <form method="post" :action="passwordPath(box.id)" @submit.prevent="issue($event, box)">
                             <input type="hidden" name="return_credentials" value="1">
                             <p>После перевыпуска прежний пароль владельца перестанет действовать.</p>
                             <p v-if="messageFor(passwordPath(box.id))" class="error" role="alert">{{ state.message }}</p>

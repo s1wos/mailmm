@@ -24,7 +24,7 @@ export function usePanelForm(isAdmin: () => boolean = () => false, onInvalid?: (
         if (Object.keys(state.fields).length) guard.reset()
     }
 
-    async function submit<T extends FormResult = FormResult>(event: SubmitEvent, method = 'POST'): Promise<T | undefined> {
+    async function submit<T extends FormResult = FormResult>(event: SubmitEvent, method = 'POST', uncertainMessage?: string): Promise<T | undefined> {
         if (state.pending || lifetime.signal.aborted) return
         const element = event.currentTarget as HTMLFormElement
         const action = element.getAttribute('action')!
@@ -53,6 +53,8 @@ export function usePanelForm(isAdmin: () => boolean = () => false, onInvalid?: (
                 onInvalid?.(error)
                 if (version === editVersion) guard.pause(action, 1000)
                 if (Object.keys(state.fields).length === 0) state.message = 'Проверьте введённые данные.'
+            } else if (uncertainMessage && (!(error instanceof PanelHttpError) || error.status >= 500)) {
+                state.message = uncertainMessage
             } else {
                 state.message = error instanceof PanelHttpError ? error.message
                     : 'Не удалось отправить форму. Проверьте соединение и повторите попытку.'
