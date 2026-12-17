@@ -246,9 +246,7 @@ class PanelController extends Controller
 
         return $state + [
             'serverTime' => now()->toISOString(),
-            'letter' => $letter->panelSummary() + [
-                'body_text' => $letter->readableBody(),
-                'html_preview' => $letter->htmlPreview(),
+            'letter' => $letter->panelSummary() + $letter->readBody() + [
                 'attachments' => $attachments,
                 'forwarding' => ForwardingRequests::availability($letter),
             ],

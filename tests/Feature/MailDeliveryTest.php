@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\TestCase;
@@ -377,6 +378,56 @@ class MailDeliveryTest extends TestCase
         $this->travel(1)->second();
         $this->getJson("/api/messages/$letter->id")->assertOk()->assertJsonPath('data.body_text', 'Order summary')
             ->assertJsonPath('data.html_preview', null);
+    }
+
+    #[TestWith(['api', 'data', false])]
+    #[TestWith(['admin', 'letter', true])]
+    public function test_readers_open_the_original_once_when_refreshing_archived_html(string $scope, string $key, bool $large): void
+    {
+        $owner = User::factory()->create(['email' => 'reader@mail.test']);
+        $owner->mailbox()->create(['email' => $owner->email]);
+        $raw = "Content-Type: multipart/alternative; boundary=b\r\n\r\n"
+            ."--b\r\nContent-Type: text/plain\r\n\r\nOrder summary\r\n"
+            ."--b\r\nContent-Type: text/html\r\n\r\n<p>Order details</p>\r\n--b--\r\n";
+        if ($large) {
+            $raw .= str_repeat('x', 1024 * 1024);
+        }
+        self::assertSame(0, $this->deliver($owner->email, $raw));
+        $letter = Message::sole();
+        $letter->update(['body_text' => 'Outdated', 'mime_may_have_preview' => false, 'mime_body_version' => null]);
+        $this->expectSingleOriginalRead($letter);
+
+        $response = $this->actingAs($owner)->getJson("/$scope/messages/$letter->id")->assertOk()
+            ->assertJsonPath("$key.body_text", 'Order summary')
+            ->assertJsonPath("$key.html_preview", fn ($html) => is_string($html) && str_contains($html, '<p>Order details</p>'));
+        if ($scope === 'api') {
+            $response->assertJsonPath('data.alternative_text', 'Order summary');
+        }
+        self::assertSame(Message::MIME_BODY_VERSION, $letter->fresh()->mime_body_version);
+    }
+
+    public function test_a_corrupt_archived_original_falls_back_to_stored_text_without_retrying(): void
+    {
+        $owner = User::factory()->create(['email' => 'reader@mail.test']);
+        $owner->mailbox()->create(['email' => $owner->email]);
+        $raw = "Content-Type: text/html\r\n\r\n<p>Receipt</p>";
+        self::assertSame(0, $this->deliver($owner->email, $raw));
+        $letter = Message::sole();
+        $letter->update(['body_text' => 'Archived', 'mime_body_version' => 2]);
+        Storage::disk('local')->put($letter->raw_path, str_replace('Receipt', 'Changed', $raw));
+        $this->expectSingleOriginalRead($letter);
+
+        $this->actingAs($owner)->getJson("/api/messages/$letter->id")->assertOk()
+            ->assertJsonPath('data.body_text', 'Archived')->assertJsonPath('data.html_preview', null);
+        self::assertSame(2, $letter->fresh()->mime_body_version);
+    }
+
+    private function expectSingleOriginalRead(Message $letter): void
+    {
+        $disk = Storage::disk('local');
+        $storage = \Mockery::mock($disk);
+        $storage->shouldReceive('readStream')->once()->with($letter->raw_path)->andReturnUsing($disk->readStream(...));
+        Storage::set('local', $storage);
     }
 
     public function test_plain_body_with_attached_html_and_image_opens_without_reading_the_original(): void

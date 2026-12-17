@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use ZBateson\MailMimeParser\IMessage;
 
 class Message extends Model
 {
@@ -115,7 +116,40 @@ class Message extends Model
 
     public function readableBody(): ?string
     {
-        $this->refreshMimeBody();
+        return $this->readBody(withPreview: false)['body_text'];
+    }
+
+    /** @param list<string>|null $plainAlternatives */
+    public function htmlPreview(?array &$plainAlternatives = null): ?string
+    {
+        return $this->readBody($plainAlternatives)['html_preview'];
+    }
+
+    /**
+     * @param  list<string>|null  $plainAlternatives
+     * @return array{body_text: ?string, html_preview: ?string}
+     */
+    public function readBody(?array &$plainAlternatives = null, bool $withPreview = true): array
+    {
+        $refresh = $this->mime_body_version < self::MIME_BODY_VERSION;
+        $needsOriginal = $refresh || ($withPreview && ! $this->canSkipPreview());
+        $original = $needsOriginal ? $this->verifiedOriginal() : null;
+        try {
+            $source = $refresh && $original !== null ? $this->refreshMimeBody($original) : $original;
+
+            return [
+                'body_text' => $this->storedBodyText(),
+                'html_preview' => $withPreview ? $this->renderPreview($source, $plainAlternatives) : null,
+            ];
+        } finally {
+            if (is_resource($original)) {
+                fclose($original);
+            }
+        }
+    }
+
+    private function storedBodyText(): ?string
+    {
         if ($this->delivery_key === null && trim($this->body_text ?? '') === '' && $this->body_html !== null && $this->body_html !== '') {
             return MailParserService::readableHtml($this->body_html);
         }
@@ -136,29 +170,23 @@ class Message extends Model
         };
     }
 
-    private function refreshMimeBody(): void
+    /** @param resource|string $original */
+    private function refreshMimeBody(mixed $original): ?IMessage
     {
-        if ($this->mime_body_version >= self::MIME_BODY_VERSION) {
-            return;
-        }
-        $original = $this->verifiedOriginal();
-        if ($original === null) {
-            return;
-        }
+        $message = null;
         try {
-            $fields = app(MailParserService::class)->originalBody($original);
+            $fields = app(MailParserService::class)->originalBody($original, $message);
         } catch (\Exception|\ValueError) {
-            return;
-        } finally {
-            if (is_resource($original)) {
-                fclose($original);
-            }
+            // A parsed message can still provide a preview if extracting its text failed.
+            return $message;
         }
         // Correct only derived fields. The attachment manifest and mailbox publication order stay intact.
         $fields['mime_body_version'] = self::MIME_BODY_VERSION;
         self::whereKey($this->id)->where('raw_sha256', $this->raw_sha256)->where('mime_body_version', $this->mime_body_version)
             ->toBase()->update($fields);
         $this->fill($fields)->syncOriginalAttributes(array_keys($fields));
+
+        return $message;
     }
 
     /** @return string|resource|null Small originals are read once. The caller closes larger streams. */
@@ -195,11 +223,15 @@ class Message extends Model
         return null;
     }
 
-    /** @param list<string>|null $plainAlternatives */
-    public function htmlPreview(?array &$plainAlternatives = null): ?string
+    private function canSkipPreview(): bool
     {
-        $this->refreshMimeBody();
-        if ($this->mime_may_have_preview === false && $this->hasOriginal() && ($this->body_html ?? '') === '') {
+        return $this->mime_may_have_preview === false && $this->hasOriginal() && ($this->body_html ?? '') === '';
+    }
+
+    /** @param resource|string|IMessage|null $original */
+    private function renderPreview(mixed $original, ?array &$plainAlternatives): ?string
+    {
+        if ($this->canSkipPreview()) {
             if ($plainAlternatives !== null) {
                 $plainAlternatives = [];
             }
@@ -208,16 +240,11 @@ class Message extends Model
         }
 
         $proxy = MailImageUrl::forMessage($this->id);
-        $original = $this->verifiedOriginal();
         if ($original !== null) {
             try {
                 return $this->verifiedPreview($original, $proxy, $plainAlternatives);
             } catch (\Exception|\ValueError) {
                 // Keep the archived body readable if the original cannot be parsed.
-            } finally {
-                if (is_resource($original)) {
-                    fclose($original);
-                }
             }
         }
 
@@ -230,7 +257,7 @@ class Message extends Model
         return $html;
     }
 
-    /** @param resource|string $original */
+    /** @param resource|string|IMessage $original */
     private function verifiedPreview(mixed $original, callable $proxy, ?array &$plainAlternatives): ?string
     {
         // Bump the version when changing MIME selection, sanitization or generated image URLs.

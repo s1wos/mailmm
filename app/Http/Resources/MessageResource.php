@@ -15,14 +15,13 @@ class MessageResource extends JsonResource
     {
         $owner = $request->user();
         $plainAlternatives = [];
-        $html = $this->resource->htmlPreview($plainAlternatives);
+        $body = $this->resource->readBody($plainAlternatives);
 
         return PanelMessages::folderState($owner, $this->id) + [
             'id' => $this->id,
             'from' => $this->from,
             'subject' => $this->subject,
-            'body_text' => $this->resource->readableBody(),
-            'html_preview' => $html,
+            ...$body,
             'alternative_text' => $plainAlternatives ? implode("\n", $plainAlternatives) : null,
             'received_at' => $this->received_at->toISOString(),
             'expires_at' => $this->resource->expiry()?->toISOString(),

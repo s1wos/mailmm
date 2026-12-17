@@ -144,9 +144,10 @@ class MailParserService
 
     /**
      * @param  resource|string  $original
+     * @param  IMessage|null  $message  Reuse the parsed message for preview while the original stream is open.
      * @return array{body_text: ?string, mime_may_have_preview: bool}
      */
-    public function originalBody(mixed $original): array
+    public function originalBody(mixed $original, ?IMessage &$message = null): array
     {
         $message = $this->parseOriginal($original);
 
@@ -154,12 +155,12 @@ class MailParserService
     }
 
     /**
-     * @param  resource|string  $original
+     * @param  resource|string|IMessage  $original
      * @param  list<string>|null  $plainAlternatives  Collect original text/plain alternatives when supplied.
      */
     public function htmlPreview(mixed $original, ?callable $proxy = null, ?array &$plainAlternatives = null, ?bool &$mayHavePreview = null): ?string
     {
-        $message = (new MailMimeParser)->parse($original, false);
+        $message = $original instanceof IMessage ? $original : (new MailMimeParser)->parse($original, false);
         if ($mayHavePreview !== null && ! ($mayHavePreview = $this->mayHavePreview($message))) {
             return null;
         }
