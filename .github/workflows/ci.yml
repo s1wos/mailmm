@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event.commits[0] != null
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: ${{ github.event.commits.*.id }}
+
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_DB: mailmm_test
+          POSTGRES_PASSWORD: testing
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d mailmm_test"
+          --health-interval 3s --health-timeout 5s --health-retries 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, pdo_pgsql
+          coverage: none
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+      - run: touch .env
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - name: PHP tests (SQLite)
+        run: composer test
+      - name: PHP tests (PostgreSQL)
+        env:
+          DB_CONNECTION: pgsql
+          DB_DATABASE: mailmm_test
+          DB_USERNAME: postgres
+          DB_PASSWORD: testing
+        run: php artisan test --fail-on-skipped
+
+      - run: sh tests/ops/mailmm-cert-renew.sh
+      - run: sh tests/ops/nginx-hosts.sh
