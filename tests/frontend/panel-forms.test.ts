@@ -121,6 +121,23 @@ test('a rejected login blocks an unchanged retry and submits the corrected crede
     assert.deepEqual(form.state.fields, {})
 })
 
+test('a lost password change response or server error prompts a sign-in with the new password', async t => {
+    const scope = effectScope()
+    t.after(() => scope.stop())
+    const action = '/admin/account/password'
+    const component = await loadComponent('/resources/js/panel/PanelPasswordForm.vue')
+    const view = mountSsrComponent<{ save(event: SubmitEvent): Promise<void> }>(component, { action, form: scope.run(usePanelForm) })
+    t.after(view.unmount)
+    t.mock.method(globalThis, 'FormData', BrowserFormData)
+    const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
+    fetch.mock.mockImplementationOnce(async () => { throw new TypeError('connection lost') })
+    for (let i = 0; i < 2; i++) {
+        await view.state.save(submission(action))
+        assert.match(await view.html(), /Пароль мог измениться\. Попробуйте войти с новым паролем/)
+    }
+    assert.equal(fetch.mock.callCount(), 2)
+})
+
 test('a domain change reports its own error and an unmounted form ignores a late success', async t => {
     const scope = effectScope()
     t.after(() => scope.stop())

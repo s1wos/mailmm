@@ -15,9 +15,12 @@ class AttachmentDownload
         $file = $message->attachments[$index] ?? null;
         $disk = Storage::disk('local');
         abort_unless($file && $disk->exists($file['path']), 404);
+        $size = $disk->size($file['path']);
+        abort_if(isset($file['size']) && $size !== $file['size'], 404);
 
         $response = $disk->download($file['path'], AttachmentFilename::normalize($file['filename']), [
             'Content-Type' => 'application/octet-stream',
+            'Content-Length' => $size,
             'Accept-Ranges' => 'bytes',
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-store',

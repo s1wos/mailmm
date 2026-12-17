@@ -49,6 +49,14 @@ test('the panel masks forwarding history while keeping the exact draft recipient
     assert.match(html, /<input\b[^>]*value="other@example\.test"/)
 })
 
+test('an unknown submission leaves server acceptance open and warns against duplicate sends', async t => {
+    const card = await mount({ ...page, initialForwards: [{ ...operation, status: 'unknown', error_code: 'submission_unknown' }] })
+    t.after(card.unmount)
+    const html = await card.html()
+    assert.match(html, /принял ли почтовый сервер письмо/)
+    assert.match(html, /Уточните у получателя перед повторной отправкой/)
+})
+
 test('an open card enables forwarding when a fresh read lifts the pause', async t => {
     const card = await mount({ ...page, availability: { ...page.availability, available: false, reason: 'mode_disabled' as string | null } })
     t.after(card.unmount)

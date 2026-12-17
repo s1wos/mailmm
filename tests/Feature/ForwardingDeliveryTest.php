@@ -477,6 +477,31 @@ class ForwardingDeliveryTest extends TestCase
         Queue::assertPushed(SendMailForward::class, 1);
     }
 
+    public static function recoveryWarnings(): array
+    {
+        return [
+            'expired' => ['queued', 'active', 1, 'delivery_expired'],
+            'ambiguous' => ['submitting', 'active', 1, 'submission_unknown'],
+            'replaced' => ['submitting', 'active', 2, 'quota_deferred'],
+            'disabled' => ['queued', 'disabled', 1, 'quota_deferred'],
+        ];
+    }
+
+    #[DataProvider('recoveryWarnings')]
+    public function test_recovery_updates_only_the_matching_active_rule(string $status, string $ruleStatus, int $version, string $warning): void
+    {
+        $op = $this->operation('auto');
+        $op->update(['status' => $status, 'created_at' => now()->subHours(25), 'updated_at' => now()->subMinutes(5),
+            'attempt_id' => $status === 'submitting' ? (string) Str::uuid() : null]);
+        $rule = MailboxForwardingRule::sole();
+        $rule->update(['status' => $ruleStatus, 'version' => $version, 'last_error_code' => 'quota_deferred']);
+
+        $this->artisan('mail:recover-forwards')->assertSuccessful();
+        $this->assertSame($status === 'submitting' ? 'unknown' : 'failed', $op->fresh()->status);
+        $this->assertSame($warning, $rule->fresh()->last_error_code);
+        Queue::assertNothingPushed();
+    }
+
     public static function revokedSubmissions(): array
     {
         return [

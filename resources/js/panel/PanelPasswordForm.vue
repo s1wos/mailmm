@@ -17,7 +17,8 @@ function edited() {
 async function save(event: SubmitEvent) {
     const element = event.currentTarget as HTMLFormElement
     notice.value = ''
-    const result = await props.form.submit<{ message: string }>(event, 'PUT')
+    const result = await props.form.submit<{ message: string }>(event, 'PUT',
+        'Пароль мог измениться. Попробуйте войти с новым паролем.')
     if (!result) return
     element.reset()
     notice.value = result.message

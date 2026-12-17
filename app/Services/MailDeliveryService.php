@@ -114,7 +114,7 @@ class MailDeliveryService
                 $context['authentication_results'] = app(ForwardingIngress::class)->authenticationResults($message, $raw);
             } catch (ForwardingCheckFailed $failure) {
                 $skipReason = $failure->temporary ? null : $failure->reason;
-                if ($manualCandidate) {
+                if ($context !== null) {
                     if ($failure->temporary) {
                         $context['manual_check_deferred'] = true;
                     } else {
@@ -123,7 +123,8 @@ class MailDeliveryService
                 }
             }
         }
-        DB::transaction(function () use ($message, $parsed, $raw, $content, $context, $manualCandidate, $autoCandidate, $skipReason) {
+        $keepForManual = $manualCandidate || isset($context['blocked_reason']) || isset($context['manual_check_deferred']);
+        DB::transaction(function () use ($message, $parsed, $raw, $content, $context, $keepForManual, $autoCandidate, $skipReason) {
             // Only a completed concurrent delivery can be acknowledged. A missing manifest must retry.
             $message = Message::lockForUpdate()->findOrFail($message->id);
             if (! $message->is_pending) {
@@ -149,9 +150,9 @@ class MailDeliveryService
             }
             // Publishing takes the inbox-state lock via a trigger. Match the trash transaction's mailbox → state order.
             $forwardingMailbox = $autoCandidate ? Email::activePermanent()->lockForUpdate()->find($message->email_id) : null;
-            $message->update(['is_pending' => false, 'forwarding_context' => $manualCandidate || $forwardingMailbox ? $context : null]);
+            $message->update(['is_pending' => false, 'forwarding_context' => $keepForManual || $forwardingMailbox ? $context : null]);
 
-            if ($forwardingMailbox && ! ForwardingRequests::automatic($message, $skipReason, $forwardingMailbox) && ! $manualCandidate && $context !== null) {
+            if ($forwardingMailbox && ! ForwardingRequests::automatic($message, $skipReason, $forwardingMailbox) && ! $keepForManual && $context !== null) {
                 $message->update(['forwarding_context' => null]);
             }
 

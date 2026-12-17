@@ -44,10 +44,8 @@ class ForwardingDelivery
                 $mail = ForwardingMime::automatic($raw, $id, ForwardingIngress::authenticationForRelay($authentication));
             } else {
                 $context = $message->forwarding_context;
-                if (isset($context['blocked_reason'])) {
-                    throw new ForwardingFailure($context['blocked_reason']);
-                }
-                if (! empty($context['manual_check_deferred'])) {
+                // Older automatic deliveries kept the SMTP envelope without a deferred-check flag.
+                if (! empty($context['manual_check_deferred']) || (! empty($context['sender']) && ! isset($context['authentication_results']))) {
                     if ($raw === null) {
                         throw new ForwardingFailure('ingress_unavailable');
                     }
@@ -61,6 +59,13 @@ class ForwardingDelivery
             }
             $sender = ForwardingFeedback::address($id);
         } catch (ForwardingCheckFailed $failure) {
+            $context = $message->forwarding_context;
+            if (! $failure->temporary && $context !== null && ! isset($context['authentication_results'])) {
+                unset($context['manual_check_deferred']);
+                $context['blocked_reason'] = $failure->reason;
+                Message::whereKey($message->id)->where('raw_sha256', $message->raw_sha256)
+                    ->whereNull('forwarding_context->blocked_reason')->update(['forwarding_context' => $context]);
+            }
             $this->finish($op, 'preparing', new ForwardingFailure($failure->reason, $failure->temporary ? 'retry' : 'failed'));
 
             return;
@@ -149,6 +154,9 @@ class ForwardingDelivery
     {
         if (! $message || $op->created_at->copy()->addDay()->isPast()) {
             throw new ForwardingFailure('delivery_expired');
+        }
+        if ($reason = ForwardingRequests::blockedReason($message)) {
+            throw new ForwardingFailure($reason);
         }
         if ($op->mode === 'manual') {
             if (! ForwardingRequests::manualEnabled($op->created_at)) {

@@ -81,6 +81,20 @@ class MailboxActionsTest extends TestCase
         $this->assertSame('defg', ob_get_clean());
     }
 
+    public function test_a_truncated_attachment_is_unavailable_even_for_partial_downloads(): void
+    {
+        Storage::fake('local')->put('letter/document', 'abc');
+        $owner = User::factory()->create();
+        $box = $owner->mailbox()->create(['email' => $owner->email]);
+        $letter = $box->messages()->create(['recipient' => $box->email, 'from' => 'a@test.invalid', 'received_at' => now(),
+            'attachments' => [['path' => 'letter/document', 'filename' => 'doc.txt', 'size' => 4]]]);
+        $this->actingAs($owner);
+        $path = "/messages/{$letter->id}/attachments/0";
+        $this->get('/api'.$path)->assertNotFound();
+        $this->head('/api'.$path)->assertNotFound();
+        $this->get('/admin'.$path, ['Range' => 'bytes=0-1'])->assertNotFound();
+    }
+
     public function test_a_withdrawn_domain_returns_current_options_with_the_failed_rotation(): void
     {
         $box = $this->getJson('/api/email')->assertOk();

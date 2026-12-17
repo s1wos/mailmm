@@ -10,8 +10,10 @@ use App\Models\MailboxForwardingRule;
 use App\Models\MailForward;
 use App\Models\Message;
 use App\Models\User;
+use App\Services\ForwardingDelivery;
 use App\Services\ForwardingIngress;
 use App\Services\ForwardingMarker;
+use App\Services\ForwardingTransport;
 use App\Services\MailDeliveryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -21,7 +23,9 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\ParallelTesting;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 final class ForwardingIngressTest extends TestCase
@@ -194,6 +198,52 @@ final class ForwardingIngressTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_automatic_rejection_blocks_later_manual_requests_before_charging_quota(): void
+    {
+        config(['forwarding.manual_enabled' => false]);
+        Http::fake(['scanner.test/*' => Http::response(['action' => 'reject'])]);
+        $mail = $this->ingest(self::CONTEXT);
+        $this->assertSame('blocked_by_filter', MailForward::sole()->error_code);
+        $this->assertSame('blocked_by_filter', $mail->forwarding_context['blocked_reason'] ?? null);
+
+        config(['forwarding.manual_enabled' => true]);
+        $mail->update(['forwarding_context' => self::CONTEXT]); // Legacy mail kept the refusal only on the operation.
+        $url = "/admin/messages/{$mail->id}";
+        $this->actingAs(User::sole())->getJson($url)->assertOk()
+            ->assertJsonPath('letter.forwarding.available', false)->assertJsonPath('letter.forwarding.reason', 'blocked_by_filter');
+        $this->postJson($url.'/forwards', ['request_id' => (string) Str::uuid(), 'to' => 'reader@example.org'])
+            ->assertUnprocessable()->assertJsonPath('code', 'blocked_by_filter');
+        $this->assertDatabaseCount('mail_forwards', 1);
+        $this->assertDatabaseEmpty('forwarding_quota_buckets');
+        Http::assertSentCount(1);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_manual_worker_rechecks_a_temporary_failure_from_automatic_intake(bool $legacy): void
+    {
+        config(['forwarding.manual_enabled' => false]);
+        Http::fake(['scanner.test/*' => Http::sequence()->push(['action' => 'soft reject'])->push(['action' => 'reject'])]);
+        $mail = $this->ingest(self::CONTEXT);
+        $automatic = MailForward::sole();
+        $this->assertSame('queued', $automatic->status);
+        if ($legacy) {
+            $mail->update(['forwarding_context' => self::CONTEXT]);
+        }
+
+        config(['forwarding.manual_enabled' => true]);
+        $id = $this->actingAs(User::sole())->postJson("/admin/messages/{$mail->id}/forwards", [
+            'request_id' => (string) Str::uuid(), 'to' => 'reader@example.org',
+        ])->assertAccepted()->json('forward.id');
+        $this->mock(ForwardingTransport::class)->shouldNotReceive('send');
+        app(ForwardingDelivery::class)->send($id);
+        $this->assertDatabaseHas('mail_forwards', ['id' => $id, 'status' => 'failed', 'error_code' => 'blocked_by_filter']);
+        $this->assertSame('blocked_by_filter', $mail->fresh()->forwarding_context['blocked_reason'] ?? null);
+        app(ForwardingDelivery::class)->send($automatic->id);
+        $this->assertSame('blocked_by_filter', $automatic->fresh()->error_code);
+        Http::assertSentCount(2);
+    }
+
     public static function localAuthorities(): array
     {
         return [["(previous hop)\r\n mx.mailmm.test"], ['"mx.mailmm.test" 1'], ['"mx\\.mailmm.test"']];
@@ -259,7 +309,7 @@ final class ForwardingIngressTest extends TestCase
         config(['forwarding.scanner_url' => '']);
         $mail = $this->ingest(self::CONTEXT);
         $this->assertTrue($mail->hasOriginal());
-        $this->assertSame(self::CONTEXT, $mail->forwarding_context);
+        $this->assertSame(self::CONTEXT + ['manual_check_deferred' => true], $mail->forwarding_context);
         $this->assertSame('queued', MailForward::sole()->status);
     }
 }

@@ -35,7 +35,7 @@ export function describeForwardError(code: string) {
         smtp_temporary: 'Почтовый сервер временно недоступен.',
         smtp_rejected: 'Почтовый сервер отклонил письмо.',
         recipient_rejected: 'Почтовый сервер отклонил адрес получателя.',
-        submission_unknown: 'Соединение прервалось при передаче.',
+        submission_unknown: 'Не удалось установить, принял ли почтовый сервер письмо.',
         delivery_expired: 'Истёк срок отправки письма.',
         access_revoked: 'Доступ к письму отозван.',
         rule_changed: 'Правило пересылки изменилось.',

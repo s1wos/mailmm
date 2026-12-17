@@ -21,10 +21,22 @@ final class ForwardingRequests
 {
     public static function availability(Message $message): array
     {
-        $reason = self::manualEnabled(now()) ? ($message->forwarding_context['blocked_reason'] ?? null) : 'mode_disabled';
+        $reason = self::manualEnabled(now()) ? self::blockedReason($message) : 'mode_disabled';
 
         return ['available' => $reason === null, 'reason' => $reason,
             'content' => $message->hasOriginal() ? 'original' : 'archive'];
+    }
+
+    public static function blockedReason(Message $message): ?string
+    {
+        $context = $message->forwarding_context;
+        if (! $context || isset($context['blocked_reason']) || isset($context['authentication_results'])) {
+            return $context['blocked_reason'] ?? null;
+        }
+
+        // Older automatic rejections were recorded only on the forwarding operation.
+        return MailForward::where('message_id', $message->id)->where('mode', 'auto')->where('status', 'failed')
+            ->whereIn('error_code', ['blocked_by_filter', 'untrusted_authentication_results'])->value('error_code');
     }
 
     public static function manual(User $actor, int $messageId, string $destination, string $requestId): MailForward

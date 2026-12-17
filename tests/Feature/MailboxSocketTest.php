@@ -322,6 +322,20 @@ class MailboxSocketTest extends TestCase
         $this->assertSame(0, $records());
     }
 
+    public function test_database_cache_keeps_a_socket_grant_until_its_exact_deadline(): void
+    {
+        config(['cache.limiter' => 'database', 'session.lifetime' => 1]);
+        $this->travelTo('2026-12-17 00:00:00.900000 UTC');
+        $mailbox = Email::create(['email' => 'guest@test.invalid', 'expires_at' => now()->addDay()]);
+        $this->withSession(['email_id' => $mailbox->id]);
+        $context = $this->grant($mailbox->id);
+
+        $this->travelTo('2026-12-17 00:01:00.899999 UTC');
+        $this->assertSame(['authorized' => true], $this->read($context, command: 'mailbox.authorize'));
+        $this->travelTo('2026-12-17 00:01:00.900000 UTC');
+        $this->assertSame(['code' => 'access_revoked'], $this->read($context, command: 'mailbox.authorize'));
+    }
+
     public function test_existing_subscription_can_finish_on_its_original_grant_until_expiry(): void
     {
         $mailbox = Email::create(['email' => 'guest@test.invalid', 'expires_at' => now()->addDay()]);

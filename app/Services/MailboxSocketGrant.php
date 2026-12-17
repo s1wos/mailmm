@@ -46,7 +46,9 @@ class MailboxSocketGrant
         if (! isset($bindings[$socket])) {
             $bindings[$socket] = ['grant' => $group.'.'.bin2hex(random_bytes(32)), 'grantExpiresAt' => $expiry->toISOString()];
             $bindings = array_slice($bindings, -self::MAX_SOCKETS_PER_SESSION, preserve_keys: true);
-            $cache->put($key, ['identity' => $identity, 'bindings' => $bindings], Carbon::parse(max(array_column($bindings, 'grantExpiresAt'))));
+            // The database cache stores whole seconds. Keep each grant's exact deadline for resolve().
+            $cacheUntil = Carbon::parse(max(array_column($bindings, 'grantExpiresAt')))->ceilSecond();
+            $cache->put($key, ['identity' => $identity, 'bindings' => $bindings], $cacheUntil);
         }
 
         return $bindings[$socket];
